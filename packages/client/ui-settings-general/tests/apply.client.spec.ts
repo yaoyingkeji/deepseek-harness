@@ -226,7 +226,11 @@ describe('ui-settings-general apply', () => {
       state = { ...state, channel, unlocked: true }
       return { kind: 'applied' as const, state }
     })
-    const channels: DesktopChannelBridge = { get: async () => state, set: save,
+    const unlock = vi.fn(async () => {
+      state = { ...state, unlocked: true }
+      return { kind: 'unchanged' as const, state }
+    })
+    const channels: DesktopChannelBridge = { get: async () => state, set: save, unlock,
       subscribe: () => unsubscribe }
     const open = vi.fn(async () => {})
     vi.stubGlobal('dshDesktop', { protocolVersion: 1, updates: { channels,
@@ -240,7 +244,8 @@ describe('ui-settings-general apply', () => {
     expect(versionHooks.channel).toBeDefined()
     expect(unlock).toBeDefined()
     await unlock!()
-    expect(save).toHaveBeenCalledWith('nightly')
+    expect(unlock).toHaveBeenCalledOnce()
+    expect(save).not.toHaveBeenCalled()
     const row = c.ctx.slots.entries('settings.general.group.updates.item').find(row => row.options.id === 'desktop-update-channel')!
     expect(row.options.order).toBe(100)
     expect(c.ctx.slots.entries('shell.overlay').some(entry => entry.options.id === 'desktop-channel-toast')).toBe(true)

@@ -557,7 +557,7 @@ describe('desktop main startup', () => {
     })
   })
 
-  it('locks un-unlocked startup to stable, migrates legacy nightly, and persists unlocked UI switches', async () => {
+  it('locks un-unlocked startup to the branch feed, migrates legacy nightly, and persists unlocked UI switches', async () => {
     const directory = join(harness.app.getPath('userData'), 'desktop')
     mkdirSync(directory, { recursive: true })
     const path = join(directory, 'settings.json')
@@ -568,7 +568,7 @@ describe('desktop main startup', () => {
       updates: { allowTestAuthPopupWindow: true, channel: 'stable' },
     })
     expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toEqual({
-      channel: 'stable', unlocked: false, changing: false,
+      channel: 'branch', unlocked: false, changing: false,
     })
     expect(await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'nightly')).toEqual({
       kind: 'applied',
@@ -587,13 +587,31 @@ describe('desktop main startup', () => {
       updates: { allowTestAuthPopupWindow: true, channel: 'stable', channelUnlocked: true },
     })
     writeFileSync(path, JSON.stringify({ version: '1', updates: { channel: 'nightly', channelUnlocked: true } }))
-    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'stable', unlocked: true })
+    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'nightly', unlocked: true })
     expect(harness.windows[0]!.webContents.send).toHaveBeenCalledWith(
       DESKTOP_IPC.updatesChannelChanged,
-      { channel: 'stable', unlocked: true, changing: false },
+      { channel: 'nightly', unlocked: true, changing: false },
     )
     await expect(invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'alpha')).rejects.toThrow('unsupported channel')
-    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'stable', unlocked: true })
+    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'nightly', unlocked: true })
+  })
+
+  it('unlocks the selector through its own IPC without changing the active branch feed', async () => {
+    const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, JSON.stringify({ version: '1', updates: { channel: 'stable', allowTestAuthPopupWindow: true } }))
+    await readyForUpdate()
+    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'branch', unlocked: false })
+    expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app')).toEqual({
+      kind: 'unchanged',
+      state: { channel: 'branch', unlocked: true, changing: false },
+    })
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      version: '1', updates: { channel: 'stable', allowTestAuthPopupWindow: true, channelUnlocked: true },
+    })
+    // Unlocking must not call the channel switcher; the next startup still honors the saved channel.
+    expect(harness.feedStateOnSwitch).toBeUndefined()
+    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'branch', unlocked: true })
   })
 
   it('reports a corrupt document without replacing it or pretending a UI save succeeded', async () => {
@@ -629,7 +647,7 @@ describe('desktop main startup', () => {
       new DesktopSettingsFileError({ kind: 'write', operation: 'save', effect: 'unknown' }, '/settings.json'))
     try {
       expect(await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'nightly')).toMatchObject({
-        kind: 'failed', reason: 'uncertain', state: { channel: 'stable', unlocked: false, changing: false, error: 'read' },
+        kind: 'failed', reason: 'uncertain', state: { channel: 'branch', unlocked: false, changing: false, error: 'read' },
       })
       expect(harness.updateState).toMatchObject({ phase: 'error', failedOperation: 'configuration' })
       expect(harness.updateInstall).not.toHaveBeenCalled()
@@ -682,7 +700,7 @@ describe('desktop main startup', () => {
       throw new Error('cache retirement failed')
     })
     expect(await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'nightly')).toMatchObject({
-      kind: 'failed', reason: 'apply', state: { channel: 'stable', unlocked: true, error: 'cleanup' },
+      kind: 'failed', reason: 'apply', state: { channel: 'branch', unlocked: true, error: 'cleanup' },
     })
     expect(await invoke(DESKTOP_IPC.updatesStatus, 'app')).toMatchObject({ configurationError: 'cleanup' })
     await invoke(DESKTOP_IPC.updatesOpen, 'app')
@@ -724,7 +742,7 @@ describe('desktop main startup', () => {
       return { response: 0 }
     })
     await harness.handlers.get(MANDATORY_IPC.action)!(owned, 'refresh')
-    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'stable', unlocked: false })
+    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'branch', unlocked: false })
     expect(harness.handlers.get(MANDATORY_IPC.status)!(owned)).toMatchObject({ policy: { blocking: true } })
     expect(harness.updateDownload).not.toHaveBeenCalled()
   })
@@ -780,7 +798,7 @@ describe('desktop main startup', () => {
     })
     await invoke(DESKTOP_IPC.updatesOpen, 'app')
     const state = await invoke(DESKTOP_IPC.updatesChannelGet, 'app')
-    expect(state).toMatchObject({ channel: 'stable', changing: false })
+    expect(state).toMatchObject({ channel: 'branch', changing: false })
     expect(state).not.toHaveProperty('error')
   })
 

@@ -13,31 +13,31 @@ async function fixture() {
   return new DesktopUpdateSettings(root)
 }
 
-it('forces stable with config version 0 for missing settings without recreating the document', async () => {
+it('forces the branch feed with config version 0 for missing settings without recreating the document', async () => {
   const settings = await fixture()
-  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'stable', unlocked: false, configVersion: '0' })
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '0' })
   await expect(readFile(settings.path)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-it('locks effective channel to stable until unlocked and keeps unlocked true when switching back to stable', async () => {
+it('locks the effective channel to the branch feed until unlocked and keeps unlocked true when switching back to stable', async () => {
   const settings = await fixture()
   await writeFile(settings.path, JSON.stringify({
     updates: { allowTestAuthPopupWindow: true, channel: 'nightly', channelUnlocked: true },
     other: 4,
   }))
-  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'stable', unlocked: false, configVersion: '0' })
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '0' })
   await writeFile(settings.path, JSON.stringify({
     version: '1',
     updates: { allowTestAuthPopupWindow: true, channel: 'nightly' },
     other: 4,
   }))
-  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'stable', unlocked: false, configVersion: '1' })
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '1' })
   await writeFile(settings.path, JSON.stringify({
     version: '1',
     updates: { allowTestAuthPopupWindow: true, channel: 'nightly', channelUnlocked: false },
     other: 4,
   }))
-  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'stable', unlocked: false, configVersion: '1' })
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '1' })
 
   await settings.save('nightly')
   expect(JSON.parse(await readFile(settings.path, 'utf8'))).toEqual({
@@ -85,7 +85,7 @@ it('updates the document initialized by shell settings without losing the popup 
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   expect((await readDesktopSettings(root)).updates.allowTestAuthPopupWindow).toBe(false)
   const settings = new DesktopUpdateSettings(root)
-  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'stable', unlocked: false, configVersion: '1' })
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '1' })
   await settings.save('nightly')
   expect(JSON.parse(await readFile(settings.path, 'utf8'))).toEqual({
     version: '1',
@@ -109,4 +109,17 @@ it.each(['written', 'unknown', 'unchanged'] as const)('handles the %s write outc
     expect(read).not.toHaveBeenCalled()
     expect(JSON.parse(await readFile(`${settings.path}.save.jsonl`, 'utf8'))).toMatchObject({ effect })
   } finally { save.mockRestore(); read.mockRestore() }
+})
+
+it('unlocks channel settings without changing the saved channel or config generation', async () => {
+  const settings = await fixture()
+  await writeFile(settings.path, JSON.stringify({
+    version: '1', updates: { channel: 'nightly', allowTestAuthPopupWindow: true }, other: 4,
+  }))
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '1' })
+  await expect(settings.unlock()).resolves.toBeUndefined()
+  expect(JSON.parse(await readFile(settings.path, 'utf8'))).toEqual({
+    version: '1', updates: { channel: 'nightly', allowTestAuthPopupWindow: true, channelUnlocked: true }, other: 4,
+  })
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'nightly', unlocked: true, configVersion: '1' })
 })
