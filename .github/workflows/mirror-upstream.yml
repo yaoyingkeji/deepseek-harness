@@ -69,7 +69,7 @@ env:
 jobs:
   mirror:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 30
     env:
       # 工作目录放在 runner 本地磁盘（绝不用 /tmp，避免小分区被写满）
       MIRROR_WORKDIR: ${{ github.workspace }}/../mirror-work
@@ -121,7 +121,8 @@ jobs:
 
       - name: Detect and mirror
         env:
-          # 用同一仓库的 GITHUB_TOKEN 推送：不会触发其它 workflow，避免联动构建
+          # 用同一仓库的 GITHUB_TOKEN：ref 通过 Git Data API 移动，不触发其它 workflow。
+          # （GITHUB_TOKEN 不允许 git push 含 .github/workflows 改动的提交，API 可以）
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PYTHONUNBUFFERED: '1'
         run: python3 .github/scripts/mirror_upstream.py

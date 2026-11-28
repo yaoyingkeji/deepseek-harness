@@ -9,7 +9,7 @@ What it does
    PROTECTED_BRANCHES is never touched even if upstream later adds the same name.
    Before a forced overwrite the previous head is saved to
    refs/heads/<BACKUP_PREFIX>/<branch> so nothing is lost.
-3. Tags: every missing upstream tag is pushed as-is (same object, same target
+3. Tags: every missing upstream tag is created as-is (same object, same target
    commit). Fork-only tags and tags matching PROTECTED_TAG_PATTERNS are never
    deleted or overwritten.
 4. Releases: every missing upstream release is recreated with the original
@@ -19,17 +19,22 @@ What it does
    body itself stays byte-identical.
 5. Assets: release assets are downloaded and re-uploaded.
 
-Only the Python 3 standard library is used. All heavy work happens on the
-runner's local disk (never /tmp, which is small and easy to fill up).
+Only the Python 3 standard library is used.
+
+Refs are moved through the Git Data API instead of `git push`: GITHUB_TOKEN is
+not allowed to push commits that add or change files under
+`.github/workflows/`, while the API can point a ref at any object that already
+exists in the fork network (all upstream commits do). This also means no clone
+is needed, so a run is fast and uses almost no disk.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import http.client
 import json
 import os
 import shutil
-import subprocess
 import sys
 import time
 import urllib.error
@@ -167,7 +172,7 @@ def api(method: str, path: str, data=None, accept: str = "application/vnd.github
                 time.sleep(2 * (attempt + 1))
                 continue
             raise RuntimeError("%s %s -> HTTP %s %s" % (method, url, exc.code, detail))
-        except urllib.error.URLError:
+        except (urllib.error.URLError, http.client.HTTPException):
             if attempt < 3:
                 time.sleep(2 * (attempt + 1))
                 continue
@@ -190,95 +195,61 @@ def api_paged(path: str):
 
 
 def collect(repo: str):
-    """Return (branches, tags, releases) of repo as name -> sha / name -> obj."""
+    """Return (branches, tags, releases) as name -> peeled commit / release obj.
+
+    Tags are compared by the commit they resolve to (the /tags endpoint peels
+    annotated tags). The exact tag object is only fetched when a tag actually
+    has to be created or moved, so a fork tag that already points at the same
+    commit is left alone.
+    """
     branches = {b["name"]: b["commit"]["sha"] for b in api_paged("/repos/%s/branches" % repo)}
     tags = {t["name"]: t["commit"]["sha"] for t in api_paged("/repos/%s/tags" % repo)}
     releases = {r["tag_name"]: r for r in api_paged("/repos/%s/releases" % repo)}
     return branches, tags, releases
 
 
-# --------------------------------------------------------------------- git ---
-def git(*args: str, cwd: Path, check: bool = True, capture: bool = True) -> str:
-    cmd = ["git", *args]
-    log("  $ %s" % " ".join(a for a in cmd if not a.startswith("https://")))
-    proc = subprocess.run(
-        cmd,
-        cwd=str(cwd),
-        check=False,
-        capture_output=capture,
-        text=True,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-    )
-    if check and proc.returncode != 0:
-        raise RuntimeError(
-            "git %s failed (%d): %s"
-            % (
-                " ".join(args),
-                proc.returncode,
-                (proc.stderr or proc.stdout or "")[-800:],
-            )
-        )
-    return (proc.stdout or "") + (proc.stderr or "")
+def upstream_tag_object(name: str) -> str:
+    """Exact ref object of an upstream tag (tag object when annotated)."""
+    data = api("GET", "/repos/%s/git/ref/tags/%s" % (UPSTREAM, q(name, safe="/")))
+    return (data or {}).get("object", {}).get("sha") or ""
 
 
-def authed(repo: str) -> str:
-    return "https://x-access-token:%s@github.com/%s.git" % (TOKEN, repo)
-
-
-def prepare_mirror(wd: Path) -> Path:
-    """Bare mirror of upstream, reusing the directory across runs when possible.
-
-    Only refs/heads/* and refs/tags/* are fetched. refs/pull/* is deliberately
-    excluded because it is large and irrelevant for mirroring.
-    """
-    repo_dir = wd / "upstream.git"
-    disk = shutil.disk_usage(wd)
-    log("work dir: %s (free %.1f GiB)" % (wd, disk.free / 1024**3))
-    if not (repo_dir / "HEAD").exists():
-        if repo_dir.exists():
-            shutil.rmtree(repo_dir)
-        repo_dir.mkdir(parents=True, exist_ok=True)
-        log("initializing bare mirror ...")
-        git("init", "--bare", cwd=repo_dir)
-        git("remote", "add", "origin", "https://github.com/%s.git" % UPSTREAM, cwd=repo_dir)
-    else:
-        log("reusing existing mirror clone, fetching upstream ...")
-        git("remote", "set-url", "origin", "https://github.com/%s.git" % UPSTREAM, cwd=repo_dir)
-    git(
-        "fetch",
-        "--prune",
-        "--prune-tags",
-        "--force",
-        "origin",
-        "+refs/heads/*:refs/heads/*",
-        "+refs/tags/*:refs/tags/*",
-        cwd=repo_dir,
-    )
-    git("remote", "remove", "target", cwd=repo_dir, check=False)
-    git("remote", "add", "target", authed(TARGET), cwd=repo_dir)
-    return repo_dir
-
-
-def push_ref(
-    repo_dir: Path,
-    refspec: str,
-    force: bool = False,
-    lease: str | None = None,
-) -> bool:
-    args = ["push", "--porcelain"]
-    if force:
-        if lease:
-            args.append("--force-with-lease=%s" % lease)
-        else:
-            args.append("--force")
-    args += ["target", refspec]
+# -------------------------------------------------------------------- refs ---
+def get_ref_sha(name: str, kind: str = "heads") -> str | None:
     try:
-        git(*args, cwd=repo_dir)
-        return True
+        data = api(
+            "GET",
+            "/repos/%s/git/ref/%s/%s" % (TARGET, kind, q(name, safe="/")),
+        )
     except RuntimeError as exc:
-        # The token is part of the remote URL, never leak it in logs.
-        err(str(exc).replace(TOKEN, "***"))
-        return False
+        if "HTTP 404" in str(exc):
+            return None
+        raise
+    return (data or {}).get("object", {}).get("sha")
+
+
+def create_ref(name: str, sha: str, kind: str = "heads") -> None:
+    api(
+        "POST",
+        "/repos/%s/git/refs" % TARGET,
+        {"ref": "refs/%s/%s" % (kind, name), "sha": sha},
+    )
+
+
+def update_ref(name: str, sha: str, kind: str = "heads") -> None:
+    api(
+        "PATCH",
+        "/repos/%s/git/refs/%s/%s" % (TARGET, kind, q(name, safe="/")),
+        {"sha": sha, "force": True},
+    )
+
+
+def _upsert_ref(name: str, sha: str, kind: str = "heads") -> None:
+    """Create/update a ref on the target repo through the API."""
+    if get_ref_sha(name, kind) is None:
+        create_ref(name, sha, kind)
+    else:
+        update_ref(name, sha, kind)
 
 
 # ---------------------------------------------------------------- branches ---
@@ -296,7 +267,7 @@ def compare_status(branch: str) -> str:
         return "unknown"
 
 
-def mirror_branches(repo_dir: Path, up: dict, local: dict) -> None:
+def mirror_branches(up: dict, local: dict) -> None:
     if not MIRROR_BRANCHES:
         note("- 分支: 已按配置跳过")
         return
@@ -320,8 +291,11 @@ def mirror_branches(repo_dir: Path, up: dict, local: dict) -> None:
             if DRY_RUN:
                 note("- 分支 `%s`: 新建 -> `%s` (dry-run)" % (name, new[:12]))
                 continue
-            if push_ref(repo_dir, "refs/heads/%s:refs/heads/%s" % (name, name)):
+            try:
+                create_ref(name, new)
                 note("- 分支 `%s`: 新建 -> `%s`" % (name, new[:12]))
+            except RuntimeError as exc:
+                err("新建分支 %s 失败：%s" % (name, exc))
             continue
 
         status = compare_status(name)
@@ -346,28 +320,22 @@ def mirror_branches(repo_dir: Path, up: dict, local: dict) -> None:
         if DRY_RUN:
             note("- 分支 `%s`: `%s` -> `%s` (dry-run)" % (name, old[:12], new[:12]))
             continue
-        if push_ref(
-            repo_dir,
-            "+refs/heads/%s:refs/heads/%s" % (name, name),
-            force=True,
-            lease="refs/heads/%s:%s" % (name, old),
-        ):
+        try:
+            current = get_ref_sha(name)
+            if current != old:
+                err(
+                    "分支 %s 在检测后被改动（%s != %s），本次跳过"
+                    % (name, current, old)
+                )
+                continue
+            update_ref(name, new)
             note("- 分支 `%s`: `%s` -> `%s`" % (name, old[:12], new[:12]))
-
-
-def _upsert_ref(name: str, sha: str) -> None:
-    """Create/update a ref on the target repo through the API."""
-    path = "/repos/%s/git/ref/heads/%s" % (TARGET, q(name, safe="/"))
-    patch = "/repos/%s/git/refs/heads/%s" % (TARGET, q(name, safe="/"))
-    try:
-        api("GET", path)
-        api("PATCH", patch, {"sha": sha, "force": True})
-    except RuntimeError:
-        api("POST", "/repos/%s/git/refs" % TARGET, {"ref": "refs/heads/" + name, "sha": sha})
+        except RuntimeError as exc:
+            err("更新分支 %s 失败：%s" % (name, exc))
 
 
 # -------------------------------------------------------------------- tags ---
-def mirror_tags(repo_dir: Path, up: dict, local: dict) -> None:
+def mirror_tags(up: dict, local: dict) -> None:
     if not MIRROR_TAGS:
         note("- 标签: 已按配置跳过")
         return
@@ -390,20 +358,30 @@ def mirror_tags(repo_dir: Path, up: dict, local: dict) -> None:
         if DRY_RUN:
             note("- 标签 `%s` (dry-run)" % name)
             continue
-        if push_ref(repo_dir, "refs/tags/%s:refs/tags/%s" % (name, name)):
-            note("- 标签 `%s` -> `%s`" % (name, up[name][:12]))
+        try:
+            sha = upstream_tag_object(name)
+            create_ref(name, sha, "tags")
+            note("- 标签 `%s` -> `%s`" % (name, sha[:12]))
+        except RuntimeError as exc:
+            err("新建标签 %s 失败：%s" % (name, exc))
 
     for name in moved:
         if DRY_RUN:
             note("- 标签 `%s` 已存在但指向不同提交 (dry-run)" % name)
             continue
-        if push_ref(
-            repo_dir,
-            "+refs/tags/%s:refs/tags/%s" % (name, name),
-            force=True,
-            lease="refs/tags/%s:%s" % (name, local[name]),
-        ):
-            note("- 标签 `%s` 已对齐到 `%s`" % (name, up[name][:12]))
+        try:
+            current = get_ref_sha(name, "tags")
+            if current != local[name]:
+                err(
+                    "标签 %s 在检测后被改动（%s != %s），本次跳过"
+                    % (name, current, local[name])
+                )
+                continue
+            sha = upstream_tag_object(name)
+            update_ref(name, sha, "tags")
+            note("- 标签 `%s` 已对齐到 `%s`" % (name, sha[:12]))
+        except RuntimeError as exc:
+            err("对齐标签 %s 失败：%s" % (name, exc))
 
 
 # ---------------------------------------------------------------- releases ---
@@ -440,11 +418,7 @@ def release_payload(tag: str, rel: dict) -> dict:
 
 
 def tag_exists(tag: str) -> bool:
-    try:
-        api("GET", "/repos/%s/git/ref/tags/%s" % (TARGET, q(tag, safe="/")))
-        return True
-    except RuntimeError:
-        return False
+    return get_ref_sha(tag, "tags") is not None
 
 
 def _is_mirror_body(local_body: str, upstream_body: str) -> bool:
@@ -759,15 +733,13 @@ def main() -> int:
         note("- 检测结果: 上游无更新，本次不做任何改动")
         return finish(False)
 
-    repo_dir = prepare_mirror(work_dir())
-
     if MIRROR_BRANCHES and (branches or FORCE):
-        mirror_branches(repo_dir, up_b, tg_b)
+        mirror_branches(up_b, tg_b)
     elif not MIRROR_BRANCHES:
         note("- 分支: 已按配置跳过")
 
     if MIRROR_TAGS and (tags or FORCE):
-        mirror_tags(repo_dir, up_t, tg_t)
+        mirror_tags(up_t, tg_t)
     elif not MIRROR_TAGS:
         note("- 标签: 已按配置跳过")
 
@@ -782,7 +754,7 @@ def main() -> int:
 
     if os.environ.get("MIRROR_CLEANUP", "false").lower() == "true":
         log("cleaning work dir ...")
-        shutil.rmtree(repo_dir, ignore_errors=True)
+        shutil.rmtree(work_dir(), ignore_errors=True)
 
     return finish(has_changes)
 
