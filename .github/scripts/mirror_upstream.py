@@ -536,6 +536,8 @@ def _is_mirror_body(local_body: str, upstream_body: str) -> bool:
 
 
 def _release_changed(local: dict, upstream: dict, tag: str) -> bool:
+    if bool(local.get("draft")) != bool(upstream.get("draft")):
+        return True
     if strip_footer(local.get("body") or "") != (upstream.get("body") or "").rstrip("\n"):
         return True
     if (local.get("name") or "") != (upstream.get("name") or tag):
@@ -569,7 +571,7 @@ def mirror_releases(up: dict, local: dict, touched: set[str] | None = None) -> N
             if _release_changed(lr, rel, tag):
                 changed.append(tag)
         elif lb.rstrip("\n") == ub:
-            if ADOPT_EXISTING:
+            if ADOPT_EXISTING or bool(lr.get("draft")) != bool(rel.get("draft")):
                 adopt.append(tag)
         else:
             note("- 发布 `%s`: 正文与上游不同且无镜像标记，视为 fork 自定义，保持不动" % tag)
@@ -615,6 +617,7 @@ def mirror_releases(up: dict, local: dict, touched: set[str] | None = None) -> N
                 {
                     "name": rel.get("name") or tag,
                     "body": (rel.get("body") or "") + footer(tag, rel),
+                    "draft": bool(rel.get("draft")),
                     "prerelease": bool(rel.get("prerelease")),
                 },
             )
