@@ -10,7 +10,9 @@ What it does
    Before a forced overwrite the previous head is saved to
    refs/heads/<BACKUP_PREFIX>/<branch> so nothing is lost.
 3. Tags: every missing upstream tag is created as-is (same object, same target
-   commit). Fork-only tags and tags matching PROTECTED_TAG_PATTERNS are never
+   commit, annotated tags keep their message and tagger). An existing tag whose
+   object differs from upstream is realigned, so tag descriptions match upstream
+   too. Fork-only tags and tags matching PROTECTED_TAG_PATTERNS are never
    deleted or overwritten.
 4. Releases: every missing upstream release is recreated with the original
    title / body / prerelease flag. GitHub does not allow back-dating
@@ -195,15 +197,17 @@ def api_paged(path: str):
 
 
 def collect(repo: str):
-    """Return (branches, tags, releases) as name -> peeled commit / release obj.
+    """Return (branches, tags, releases) as name -> ref object sha / release obj.
 
-    Tags are compared by the commit they resolve to (the /tags endpoint peels
-    annotated tags). The exact tag object is only fetched when a tag actually
-    has to be created or moved, so a fork tag that already points at the same
-    commit is left alone.
+    Tags are compared by their exact ref object, so an annotated upstream tag is
+    mirrored together with its message/tagger instead of being flattened to the
+    commit it points at.
     """
     branches = {b["name"]: b["commit"]["sha"] for b in api_paged("/repos/%s/branches" % repo)}
-    tags = {t["name"]: t["commit"]["sha"] for t in api_paged("/repos/%s/tags" % repo)}
+    tags = {
+        r["ref"][len("refs/tags/"):]: r["object"]["sha"]
+        for r in api_paged("/repos/%s/git/refs/tags" % repo)
+    }
     releases = {r["tag_name"]: r for r in api_paged("/repos/%s/releases" % repo)}
     return branches, tags, releases
 
@@ -388,7 +392,7 @@ def mirror_tags(repo_dir: Path, up: dict, local: dict) -> None:
 
     for name in moved:
         if DRY_RUN:
-            note("- 标签 `%s` 已存在但指向不同提交 (dry-run)" % name)
+            note("- 标签 `%s` 的对象与上游不同（注解/描述需对齐）(dry-run)" % name)
             continue
         try:
             current = api(
