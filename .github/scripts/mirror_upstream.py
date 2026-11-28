@@ -285,7 +285,8 @@ def push_ref(
 def compare_status(branch: str) -> str:
     """Return diverged / ahead / behind / identical for upstream...fork."""
     owner = TARGET.split("/")[0]
-    base = "%s:%s" % (UPSTREAM, q(branch))
+    upstream_owner = UPSTREAM.split("/")[0]
+    base = "%s:%s" % (upstream_owner, q(branch))
     head = "%s:%s" % (owner, q(branch))
     try:
         data = api("GET", "/repos/%s/compare/%s...%s" % (TARGET, base, head))
