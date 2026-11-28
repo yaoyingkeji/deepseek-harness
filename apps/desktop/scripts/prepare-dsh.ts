@@ -47,8 +47,8 @@ const PNPM_BUILD_STATE = BUILD_PATHS.dshPnpm
 const PACKAGE_SET_ROOT = BUILD_PATHS.packageSet
 const TARGET_PLATFORM = desktopTargetPlatform(resolveDesktopBuildTarget())
 const NODE = join(BUILD_PATHS.electron,
-  TARGET_PLATFORM === 'linux' ? 'electron'
-    : TARGET_PLATFORM === 'win32' ? 'electron.exe'
+  TARGET_PLATFORM.platform === 'linux' ? 'electron'
+    : TARGET_PLATFORM.platform === 'win32' ? 'electron.exe'
       : join('Electron.app', 'Contents', 'MacOS', 'Electron'))
 const PNPM = join(RUNTIME_ROOT, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')
 
