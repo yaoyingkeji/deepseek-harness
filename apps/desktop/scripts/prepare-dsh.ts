@@ -2,7 +2,7 @@
 
 import { resolveMacOSSignatureCacheDirectory } from './macos-signature-cache-directory.mjs'
 import { packagingStep } from './packaging-step.mjs'
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -33,6 +33,7 @@ import {
   signMacOSRuntime,
 } from './macos-runtime.ts'
 import { desktopTargetPlatform, resolveDesktopBuildTarget, resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
+import { buildNativePackages, verifyNativePackages } from './native-package-builds.mjs'
 import { desktopRuntimeFileExclusion } from './runtime-file-policy.ts'
 import { selectOfficeEngine } from '../../../scripts/libreoffice-packages.mjs'
 
@@ -44,8 +45,7 @@ const STORE_ROOT = BUILD_PATHS.pnpmStore
 const RUNTIME_ROOT = BUILD_PATHS.runtime
 const PNPM_BUILD_STATE = BUILD_PATHS.dshPnpm
 const PACKAGE_SET_ROOT = BUILD_PATHS.packageSet
-const NODE = join(BUILD_PATHS.electron, process.platform === 'win32' ? 'electron.exe'
-  : process.platform === 'darwin' ? join('Electron.app', 'Contents', 'MacOS', 'Electron') : 'electron')
+const NODE = join(BUILD_PATHS.electron, process.platform === 'win32' ? 'electron.exe' : 'Electron.app/Contents/MacOS/Electron')
 const PNPM = join(RUNTIME_ROOT, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')
 
 function manifestVersion(path: string, subject: string): string {
@@ -143,56 +143,8 @@ async function main(): Promise<void> {
     const targetName = resolveDesktopBuildTarget()
     const target = desktopTargetPlatform(targetName)
     const modules = join(BUILD_ROOT, 'node_modules')
-    // 注入 Linux 原生 Office 引擎（npm 未发布，从 GitHub Release 下载）
-    if (target.platform === 'linux') {
-      const nativeEngineSuffix = `linux-${target.arch}-glibc`
-      const nativeEngineDir = join(modules, '@deepseek-ai', `libreoffice-kit-${nativeEngineSuffix}`)
-      if (!existsSync(join(nativeEngineDir, 'prebuilds.json'))) {
-        const tarballPath = process.env.DSH_NATIVE_ENGINE_TARBALL
-        if (tarballPath && existsSync(tarballPath)) {
-          console.log(`desktop runtime: injecting native Office engine from ${tarballPath}`)
-          mkdirSync(nativeEngineDir, { recursive: true })
-          execFileSync('tar', ['xzf', tarballPath, '-C', nativeEngineDir], { stdio: 'inherit' })
-          // npm 上 libreoffice-kit@0.2.3 的 ENGINE_VERSIONS 把 linux-x64-glibc 的期望版本
-          // 硬编码为 0.1.1；修改注入包的版本号以通过 readEngine 的 manifest 验证。
-          const expectedVersion = '0.1.1'
-          for (const manifestFile of ['package.json', 'prebuilds.json']) {
-            const manifestPath = join(nativeEngineDir, manifestFile)
-            const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-            if (manifest.version !== expectedVersion) {
-              manifest.version = expectedVersion
-              writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
-            }
-          }
-          console.log(`desktop runtime: native Office engine version aligned to ${expectedVersion}`)
-          // npm package.json 的 optionalDependencies 不包含 linux-x64-glibc，
-          // selectOfficeEngine 和 electron-builder 配置都会回退到 wasm；将注入的引擎
-          // 声明写入 libreoffice-kit/package.json 的 optionalDependencies 使全链路一致。
-          const kitManifestPath = join(modules, '@deepseek-ai', 'libreoffice-kit', 'package.json')
-          const kitManifest = JSON.parse(readFileSync(kitManifestPath, 'utf8'))
-          const enginePackageName = `@deepseek-ai/libreoffice-kit-${nativeEngineSuffix}`
-          if (!kitManifest.optionalDependencies) kitManifest.optionalDependencies = {}
-          if (!Object.hasOwn(kitManifest.optionalDependencies, enginePackageName)) {
-            kitManifest.optionalDependencies[enginePackageName] = expectedVersion
-            writeFileSync(kitManifestPath, `${JSON.stringify(kitManifest, null, 2)}\n`)
-            console.log(`desktop runtime: declared ${enginePackageName} in libreoffice-kit optionalDependencies`)
-          }
-        } else {
-          console.log(`desktop runtime: no native Office engine tarball (DSH_NATIVE_ENGINE_TARBALL), WASM fallback may apply`)
-        }
-      }
-    }
     const officeManifest = JSON.parse(readFileSync(join(modules, '@deepseek-ai/libreoffice-kit/package.json'), 'utf8'))
-    let officeEngine = selectOfficeEngine(officeManifest, target)
-    // 注入的原生引擎不在 npm package.json 的 optionalDependencies 中，
-    // selectOfficeEngine 会回退到 wasm；此处检测已注入的 prebuilds.json 并覆盖引擎选择。
-    if (target.platform === 'linux') {
-      const nativeEngineSuffix = `linux-${target.arch}-glibc`
-      if (existsSync(join(modules, '@deepseek-ai', `libreoffice-kit-${nativeEngineSuffix}`, 'prebuilds.json'))) {
-        officeEngine = nativeEngineSuffix
-        console.log(`desktop runtime: using native Office engine ${officeEngine}`)
-      }
-    }
+    const officeEngine = selectOfficeEngine(officeManifest, target)
     mkdirSync(DSH_OUTPUT_ROOT, { recursive: true })
     await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:materialize-modules', async () => {
       cpSync(modules, join(DSH_OUTPUT_ROOT, 'node_modules'), {
@@ -212,6 +164,12 @@ async function main(): Promise<void> {
     if (!existsSync(join(DSH_OUTPUT_ROOT, 'node_modules', '@deepseek-ai', `libreoffice-kit-${officeEngine}`, 'prebuilds.json'))) {
       throw new Error(`desktop runtime: missing required LibreOffice engine ${officeEngine}`)
     }
+    // Declared native addons are compiled and checked against their build records before macOS signing rewrites them;
+    // the runtime descriptor seals the signed files.
+    await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'runtime:native-packages', async () => {
+      buildNativePackages(DSH_OUTPUT_ROOT, target.arch)
+      verifyNativePackages(DSH_OUTPUT_ROOT, target)
+    })
     if (process.platform === 'darwin' && process.env.DSH_DESKTOP_UNSIGNED !== '1') {
       const cacheDirectory = resolveMacOSSignatureCacheDirectory(process.env, BUILD_PATHS.root)
       await packagingStep(process.env.DSH_DESKTOP_PACKAGING_RUN_DIR, 'sign:dsh-native', () => signMacOSRuntime(DSH_OUTPUT_ROOT, resolveDesktopAppId(process.env), resolveMacOSSigningEnvironment(process.env), target.arch, cacheDirectory))

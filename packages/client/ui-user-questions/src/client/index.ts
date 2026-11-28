@@ -31,13 +31,13 @@ import { QuestionComposer } from './QuestionComposer.tsx'
 import { answeredQuestionDefinition, questionReplyDefinition } from './question-reply.ts'
 import { QuestionReplyView } from './QuestionReplyView.tsx'
 import { en, ja, es, fr, de, ru, pt, zh, type QuestionKey } from './locales.ts'
-import { desktopNotify, desktopNotifyDismiss } from '@deepseek-ai/dsh-client-ui-primitives'
+import { desktopNotify, desktopNotifyDismiss } from '@deepseek-ai/dsh-client-ui-primitives/client'
 export type {
   PendingQuestion, PlanReview, QuestionAnswer, QuestionComposerProps, QuestionWait,
 } from './contract/slots.ts'
 export type { QuestionKey } from './locales.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The question composer's copy. */
     question: QuestionKey

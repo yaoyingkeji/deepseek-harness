@@ -12,6 +12,7 @@ import { syncWindowsAppearance } from './preload-windows.ts'
 import { installMandatoryUpdateOverlay } from './preload-mandatory-overlay.ts'
 import { createDesktopBrowserBridge } from './preload-browser.ts'
 import type { FileDragHandle } from '@deepseek-ai/dsh-util-file-drag'
+import { createSharedTextureClientExport } from './shared-texture/preload.ts'
 
 function createProductApi(): DshDesktopProductApi {
   return {
@@ -65,10 +66,12 @@ function createProductApi(): DshDesktopProductApi {
         return () => { ipcRenderer.off(DESKTOP_IPC.shortcutsChanged, handle) }
       },
     },
+    textures: createSharedTextureClientExport(ipcRenderer),
     updates: {
       channels: {
         get: () => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelGet) as Promise<DesktopChannelState>,
         set: channel => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelSet, channel) as Promise<DesktopChannelChangeResult>,
+        unlock: () => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelUnlock) as Promise<DesktopChannelChangeResult>,
         subscribe(listener) {
           const handle = (_event: Electron.IpcRendererEvent, state: DesktopChannelState): void => { listener(state) }
           ipcRenderer.on(DESKTOP_IPC.updatesChannelChanged, handle)
@@ -109,6 +112,9 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   // also dispatch a DOM event the workspace module listens for.
   ipcRenderer.on(DESKTOP_IPC.notifyAction, (_event, sessionId: string | undefined) => {
     window.dispatchEvent(new CustomEvent('dsh-desktop:notify-action', { detail: sessionId }))
+  // Chromium commits about:blank without Electron's cancellable navigation events.
+  navigation.addEventListener('navigate', (event) => {
+    if (new URL(event.destination.url).protocol === 'about:') event.preventDefault()
   })
   contextBridge.exposeInMainWorld('dshOnboarding', {
     hasApiKey: () => ipcRenderer.invoke(DESKTOP_IPC.onboardingApiKey) as Promise<boolean>,

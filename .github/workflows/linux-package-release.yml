@@ -107,13 +107,6 @@ jobs:
           echo "DSH_DESKTOP_LINUX_UPDATE_URL=https://github.com/yaoyingkeji/deepseek-harness/releases/download/linux-latest-official/" >> "$GITHUB_ENV"
           echo "DSH_DESKTOP_LINUX_RELEASE_NOTES=linux-package-official 分支构建 / Official upstream build" >> "$GITHUB_ENV"
 
-      - name: 下载原生 Linux Office 引擎
-        run: |
-          ENGINE_TARBALL="$RUNNER_TEMP/libreoffice-kit-linux-x64-glibc-0.2.3.tar.gz"
-          curl -fsSL "https://github.com/yaoyingkeji/dsh-libreoffice-kit/releases/download/libreoffice-kit-v0.2.3-linux-x64/libreoffice-kit-linux-x64-glibc-0.2.3.tar.gz" -o "$ENGINE_TARBALL"
-          ls -lh "$ENGINE_TARBALL"
-          echo "DSH_NATIVE_ENGINE_TARBALL=$ENGINE_TARBALL" >> "$GITHUB_ENV"
-
       - name: 确定版本号
         id: version
         run: |
@@ -188,9 +181,9 @@ jobs:
              - 定时提醒（调度任务到期时提醒）
              - Goal 状态（完成或阻塞时提醒）
              另有「聚焦时不弹出」「非当前会话不弹出」「托盘图标闪烁」三个全局开关
-          6. **自动更新与更新渠道** — 应用内「检查更新」默认指向 `linux-latest` 自动更新源（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。nightly/stable 渠道在无新版本时自动回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载
+          6. **自动更新与更新渠道** — 应用内「检查更新」默认指向 `linux-latest` 自动更新源（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。渠道设置默认隐藏，连点「当前版本」5 次确认后解锁。nightly/stable 渠道在无新版本时自动回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载
           7. **deb 安装包** — 除 AppImage 外同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统
-          8. **原生 Office 引擎** — 内置 [`libreoffice-kit-linux-x64`](https://github.com/yaoyingkeji/dsh-libreoffice-kit/releases/tag/libreoffice-kit-v0.2.3-linux-x64) 原生引擎（v0.2.3），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换（DOCX → PDF 等），无需额外安装 LibreOffice。引擎由 GitHub Actions 云端源码编译打包，构建产物发布于 [`dsh-libreoffice-kit`](https://github.com/yaoyingkeji/dsh-libreoffice-kit) 仓库
+          8. **原生 Office 引擎** — 内置官方 [`@deepseek-ai/libreoffice-kit@0.2.4`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.4?activeTab=readme) 原生引擎（Linux 使用 `linux-x64-glibc`），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换，无需额外安装 LibreOffice；缺失原生引擎时直接报错，不再回退 WASM
 
           #### 界面截图
 
@@ -277,9 +270,9 @@ jobs:
              - Schedule reminders (scheduled task due)
              - Goal status (completed or blocked)
              Plus three global toggles: "Show while focused", "Non-current session", and "Tray icon flash"
-          6. **Auto-update & update channels** — In-app "Check for Updates" defaults to the `linux-latest` auto-update feed (Yaoying Feed); AppImage auto-downloads and installs. Three update channels available: Stable, Development, and Yaoying Feed (branch, default — checks only this feed, no upstream fallback). When nightly/stable finds no newer version, it falls back to check upstream (stable + prerelease dual-channel) and prompts the user to download from GitHub if upstream has a newer release
+          6. **Auto-update & update channels** — In-app "Check for Updates" defaults to the `linux-latest` auto-update feed (Yaoying Feed); AppImage auto-downloads and installs. Three update channels available: Stable, Development, and Yaoying Feed (branch, default — checks only this feed, no upstream fallback). The channel selector is hidden until unlocked by clicking the current version 5 times. When nightly/stable finds no newer version, it falls back to check upstream (stable + prerelease dual-channel) and prompts the user to download from GitHub if upstream has a newer release
           7. **deb package** — In addition to AppImage, a `.deb` package is built for `dpkg -i` installation on Debian / Ubuntu / Deepin and other dpkg-based systems
-          8. **Native Office engine** — Bundles the [`libreoffice-kit-linux-x64`](https://github.com/yaoyingkeji/dsh-libreoffice-kit/releases/tag/libreoffice-kit-v0.2.3-linux-x64) native engine (v0.2.3) for high-fidelity conversion of Office documents (DOCX / XLSX / PPTX → PDF, etc.) — no external LibreOffice installation required. The engine is compiled and packaged from source via GitHub Actions; build artifacts are published in the [`dsh-libreoffice-kit`](https://github.com/yaoyingkeji/dsh-libreoffice-kit) repository
+          8. **Native Office engine** — Bundles the official [`@deepseek-ai/libreoffice-kit@0.2.4`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.4?activeTab=readme) native engine (`linux-x64-glibc` on Linux) for high-fidelity conversion of Office documents (DOCX / XLSX / PPTX → PDF, etc.) — no external LibreOffice installation required. A missing native engine is an error; there is no WASM fallback
 
           #### Screenshots
 
@@ -499,9 +492,9 @@ jobs:
           5. **桌面通知** — 以下 10 类场景弹出原生通知，每类可独立开关，另有三项全局开关：
              · 审核请求 · 模型提问 · 后台任务 · 子代理结束 · 凭证需要
              · 远程接入 · 新会话 · 插件操作 · 定时提醒 · Goal 状态
-          6. **自动更新与更新渠道** — 应用内「检查更新」默认指向此 `linux-latest` 自动更新源（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。nightly/stable 渠道在无新版本时自动回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载
+          6. **自动更新与更新渠道** — 应用内「检查更新」默认指向此 `linux-latest` 自动更新源（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。渠道设置默认隐藏，连点「当前版本」5 次确认后解锁。nightly/stable 渠道在无新版本时自动回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载
           7. **deb 安装包** — 除 AppImage 外同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统
-          8. **原生 Office 引擎** — 内置 [`libreoffice-kit-linux-x64`](https://github.com/yaoyingkeji/dsh-libreoffice-kit/releases/tag/libreoffice-kit-v0.2.3-linux-x64) 原生引擎（v0.2.3），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换（DOCX → PDF 等），无需额外安装 LibreOffice。引擎由 GitHub Actions 云端源码编译打包，构建产物发布于 [`dsh-libreoffice-kit`](https://github.com/yaoyingkeji/dsh-libreoffice-kit) 仓库
+          8. **原生 Office 引擎** — 内置官方 [`@deepseek-ai/libreoffice-kit@0.2.4`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.4?activeTab=readme) 原生引擎（Linux 使用 `linux-x64-glibc`），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换，无需额外安装 LibreOffice；缺失原生引擎时直接报错，不再回退 WASM
 
           ### 界面截图
 
@@ -558,7 +551,7 @@ jobs:
              · Approval requests · Model questions · Background jobs · Subagent finished · Credentials needed
              · Remote access · New session · Plugin operations · Schedule reminders · Goal status
           6. **Auto-update** — In-app "Check for Updates" points to this `linux-latest` auto-update feed; AppImage auto-downloads and installs
-          7. **Native Office engine** — Bundles the [`libreoffice-kit-linux-x64`](https://github.com/yaoyingkeji/dsh-libreoffice-kit/releases/tag/libreoffice-kit-v0.2.3-linux-x64) native engine (v0.2.3) for high-fidelity conversion of Office documents (DOCX / XLSX / PPTX → PDF, etc.) — no external LibreOffice installation required. The engine is compiled and packaged from source via GitHub Actions; build artifacts are published in the [`dsh-libreoffice-kit`](https://github.com/yaoyingkeji/dsh-libreoffice-kit) repository
+          7. **Native Office engine** — Bundles the official [`@deepseek-ai/libreoffice-kit@0.2.4`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.4?activeTab=readme) native engine (`linux-x64-glibc` on Linux) for high-fidelity conversion of Office documents (DOCX / XLSX / PPTX → PDF, etc.) — no external LibreOffice installation required. A missing native engine is an error; there is no WASM fallback
 
           ### Screenshots
 

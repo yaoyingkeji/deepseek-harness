@@ -12,7 +12,7 @@ import { ApprovalCard } from './ApprovalCard.tsx'
 import { ApprovalPanel } from './ApprovalPanel.tsx'
 import { PendingApproval } from './contract/slots.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
-import { desktopNotify, desktopNotifyDismiss } from '@deepseek-ai/dsh-client-ui-primitives'
+import { desktopNotify, desktopNotifyDismiss } from '@deepseek-ai/dsh-client-ui-primitives/client'
 export type {
   ApprovalCardInput,
   ApprovalComposerProps,

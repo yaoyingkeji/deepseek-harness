@@ -75,6 +75,29 @@ export class DesktopChannelSource {
   }
 
   /**
+   * Unlock the channel selector without changing the active feed.
+   * @returns After the shell reports the result.
+   */
+  async unlock(): Promise<void> {
+    if (!this.isLive()) return
+    let result: DesktopChannelChangeResult | undefined
+    try {
+      result = await this.bridge.unlock()
+    } catch (_error) {
+      // An IPC failure has no reliable user-facing detail or confirmed new state.
+    }
+    if (!this.isLive() || result === undefined) return
+    this.store.set({
+      ...this.store.getSnapshot(),
+      state: result.state,
+      failed: false,
+      ...(result.kind === 'unchanged' ? {} : {
+        notice: { sequence: ++this.sequence, outcome: result.kind === 'applied' ? 'applied' as const : result.reason },
+      }),
+    })
+  }
+
+  /**
    * Retire only the toast whose animation completed.
    * @param sequence - Notice identity captured by the rendered toast.
    */

@@ -38,9 +38,9 @@ Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://de
 2. **去除原生菜单栏**：抑制 GTK 菜单栏泄漏的调试项，界面更干净
 3. **系统托盘 + 关闭行为可配置**：关闭后驻留托盘；收到通知时图标闪烁（可开关）；通用设置可选「隐藏到托盘」或「退出应用」
 4. **桌面通知**：10 类场景弹出原生通知（审核请求 · 模型提问 · 后台任务 · 子代理结束 · 凭证需要 · 远程接入 · 新会话 · 插件操作 · 定时提醒 · Goal 状态），每类独立开关，另有「聚焦时不弹出」「非当前会话不弹出」「托盘闪烁」全局开关
-5. **自动更新与更新渠道**：默认指向 `linux-latest` Release（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。nightly/stable 渠道在无新版本时自动回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载
+5. **自动更新与更新渠道**：默认指向 `linux-latest` Release（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。渠道设置默认隐藏，在「设置 → 通用」中连点「当前版本」5 次确认后解锁；解锁后可选正式版／开发版／耀影源。nightly/stable 渠道在无新版本时自动回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载
 6. **deb 安装包**：除 AppImage 外，同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统
-7. **原生 Office 引擎**：内置 [`libreoffice-kit-linux-x64`](https://github.com/yaoyingkeji/dsh-libreoffice-kit/releases/tag/libreoffice-kit-v0.2.3-linux-x64) 原生引擎（v0.2.3），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换（DOCX → PDF 等），无需额外安装 LibreOffice。引擎由 GitHub Actions 云端源码编译打包，构建产物发布于 [`dsh-libreoffice-kit`](https://github.com/yaoyingkeji/dsh-libreoffice-kit) 仓库
+7. **原生 Office 引擎**：内置官方 [`@deepseek-ai/libreoffice-kit@0.2.4`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.4?activeTab=readme) 原生引擎（Linux 使用 `linux-x64-glibc` 包），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换（DOCX → PDF 等），无需额外安装 LibreOffice；引擎随官方 npm 依赖安装，缺失原生引擎时直接报错，不再回退 WASM
 
 #### 下载安装
 

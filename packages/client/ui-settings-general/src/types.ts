@@ -100,7 +100,7 @@ export type DesktopUpdateChannel = 'nightly' | 'stable' | 'branch'
 /** Current runtime selection and application status; failure never implies a successful switch. */
 export interface DesktopChannelState {
   readonly channel: DesktopUpdateChannel | null
-  readonly packagedChannel: DesktopUpdateChannel
+  readonly unlocked: boolean
   readonly changing: boolean
   readonly error?: 'read' | 'format' | 'channel' | 'cleanup'
 }
@@ -119,6 +119,8 @@ export interface DesktopChannelBridge {
    * @returns The resulting selection or failure; it does not authorize installation.
    */
   set(channel: DesktopUpdateChannel): Promise<DesktopChannelChangeResult>
+  /** Unlock the channel selector without changing the active feed. */
+  unlock(): Promise<DesktopChannelChangeResult>
   /**
    * @param listener - Receives changes made from any Desktop window.
    * @returns Removes this window's subscription.
