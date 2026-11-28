@@ -1,7 +1,7 @@
 /** General Settings control for the desktop notification category switches. */
 import { useEffect, useRef, useState } from 'react'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   DESKTOP_NOTIFICATION_DEFAULTS,
   DESKTOP_NOTIFICATION_RECOMMENDED_DISABLED,

@@ -87,13 +87,15 @@ export class DesktopChannelSource {
       // An IPC failure has no reliable user-facing detail or confirmed new state.
     }
     if (!this.isLive() || result === undefined) return
+    const notice: Notice | undefined = result.kind === 'unchanged' ? undefined : {
+      sequence: ++this.sequence,
+      outcome: result.kind === 'failed' ? result.reason : 'applied',
+    }
     this.store.set({
       ...this.store.getSnapshot(),
       state: result.state,
       failed: false,
-      ...(result.kind === 'unchanged' ? {} : {
-        notice: { sequence: ++this.sequence, outcome: result.kind === 'applied' ? 'applied' as const : result.reason },
-      }),
+      ...(notice === undefined ? {} : { notice }),
     })
   }
 

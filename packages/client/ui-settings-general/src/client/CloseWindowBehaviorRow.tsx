@@ -1,6 +1,6 @@
 /** General Settings control for the window close-button behavior (hide to tray or quit). */
 import { useEffect, useRef, useState } from 'react'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { DesktopCloseBehavior, DesktopCloseBehaviorBridge } from '../types.ts'
 import css from './CloseWindowBehaviorRow.module.css'
 
