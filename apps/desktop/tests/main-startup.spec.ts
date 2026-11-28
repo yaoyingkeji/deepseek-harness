@@ -598,7 +598,7 @@ describe('desktop main startup', () => {
 
   it('unlocks the selector through its own IPC without changing the active branch feed', async () => {
     const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')
-    mkdirSync(dirname(path), { recursive: true })
+    mkdirSync(join(harness.app.getPath('userData'), 'desktop'), { recursive: true })
     writeFileSync(path, JSON.stringify({ version: '1', updates: { channel: 'stable', allowTestAuthPopupWindow: true } }))
     await readyForUpdate()
     expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'branch', unlocked: false })
