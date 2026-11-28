@@ -51,6 +51,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: mirror-upstream

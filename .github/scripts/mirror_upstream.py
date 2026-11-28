@@ -340,14 +340,12 @@ def mirror_branches(repo_dir: Path, up: dict, local: dict) -> None:
             if DRY_RUN:
                 note("- 备份分支 `%s` -> `%s` (dry-run)" % (backup, old[:12]))
             else:
-                if not push_ref(
-                    repo_dir,
-                    "+refs/heads/%s:refs/heads/%s" % (name, backup),
-                    force=True,
-                ):
-                    err("备份分支 %s 失败，已跳过覆盖" % backup)
+                try:
+                    _upsert_ref(backup, old)
+                    note("- 备份分支 `%s` -> `%s`（覆盖前的旧 head）" % (backup, old[:12]))
+                except RuntimeError as exc:
+                    err("备份分支 %s 失败，已跳过覆盖：%s" % (backup, exc))
                     continue
-                note("- 备份分支 `%s` -> `%s`（覆盖前的旧 head）" % (backup, old[:12]))
 
         if DRY_RUN:
             note("- 分支 `%s`: `%s` -> `%s` (dry-run)" % (name, old[:12], new[:12]))
@@ -428,7 +426,11 @@ def strip_footer(body: str) -> str:
     idx = body.rfind(MARKER)
     if idx == -1:
         return body
-    return body[:idx].rstrip("\n")
+    head = body[:idx].rstrip("\n")
+    # footer() inserts "\n\n---\n\n" before the marker; drop that separator too
+    if head.endswith("\n\n---"):
+        head = head[:-5].rstrip("\n")
+    return head
 
 
 def release_payload(tag: str, rel: dict) -> dict:
@@ -440,6 +442,69 @@ def release_payload(tag: str, rel: dict) -> dict:
         "prerelease": bool(rel.get("prerelease")),
         "make_latest": "false",
     }
+
+
+def _upsert_ref(name: str, sha: str) -> None:
+    """Create/update a branch ref through the API (used for backups).
+
+    The old fork head only exists on the fork, not in the local upstream clone,
+    so it cannot be pushed from git; the API can point a ref at it directly.
+    """
+    path = "/repos/%s/git/ref/heads/%s" % (TARGET, q(name, safe="/"))
+    try:
+        api("GET", path)
+        exists = True
+    except RuntimeError as exc:
+        if "HTTP 404" not in str(exc):
+            raise
+        exists = False
+    if exists:
+        api(
+            "PATCH",
+            "/repos/%s/git/refs/heads/%s" % (TARGET, q(name, safe="/")),
+            {"sha": sha, "force": True},
+        )
+    else:
+        api(
+            "POST",
+            "/repos/%s/git/refs" % TARGET,
+            {"ref": "refs/heads/" + name, "sha": sha},
+        )
+
+
+# --------------------------------------------------------- workflow guard ---
+DISABLED_WORKFLOWS: list = []
+
+
+def suspend_workflows() -> None:
+    """Temporarily disable every other workflow so the mirror push is silent.
+
+    A push made with a deploy key (or any token other than GITHUB_TOKEN) fires
+    the upstream `on: push` workflows. They are meaningless in a mirror and the
+    release ones could even publish things, so they are paused around the push.
+    """
+    data = api("GET", "/repos/%s/actions/workflows?per_page=100" % TARGET) or {}
+    items = data.get("workflows", []) if isinstance(data, dict) else data
+    for wf in items:
+        if wf.get("state") != "active":
+            continue
+        if wf.get("path") == ".github/workflows/mirror-upstream.yml":
+            continue
+        api("PUT", "/repos/%s/actions/workflows/%s/disable" % (TARGET, wf["id"]))
+        DISABLED_WORKFLOWS.append(wf["id"])
+    note("- 已暂停 %d 个其它 workflow，避免镜像推送触发它们" % len(DISABLED_WORKFLOWS))
+
+
+def resume_workflows() -> None:
+    ids = list(DISABLED_WORKFLOWS)
+    DISABLED_WORKFLOWS.clear()
+    for wid in ids:
+        try:
+            api("PUT", "/repos/%s/actions/workflows/%s/enable" % (TARGET, wid))
+        except RuntimeError as exc:
+            err("恢复 workflow %s 失败：%s" % (wid, exc))
+    if ids:
+        note("- 已恢复 %d 个 workflow" % len(ids))
 
 
 def tag_exists(tag: str) -> bool:
@@ -764,15 +829,25 @@ def main() -> int:
 
     repo_dir = work_dir() if DRY_RUN else prepare_mirror(work_dir())
 
-    if MIRROR_BRANCHES and (branches or FORCE):
-        mirror_branches(repo_dir, up_b, tg_b)
-    elif not MIRROR_BRANCHES:
-        note("- 分支: 已按配置跳过")
+    if not DRY_RUN and ((MIRROR_BRANCHES and branches) or (MIRROR_TAGS and tags)):
+        suspend_workflows()
 
-    if MIRROR_TAGS and (tags or FORCE):
-        mirror_tags(repo_dir, up_t, tg_t)
-    elif not MIRROR_TAGS:
-        note("- 标签: 已按配置跳过")
+    try:
+        if MIRROR_BRANCHES and (branches or FORCE):
+            mirror_branches(repo_dir, up_b, tg_b)
+        elif not MIRROR_BRANCHES:
+            note("- 分支: 已按配置跳过")
+
+        if MIRROR_TAGS and (tags or FORCE):
+            mirror_tags(repo_dir, up_t, tg_t)
+        elif not MIRROR_TAGS:
+            note("- 标签: 已按配置跳过")
+    finally:
+        if DISABLED_WORKFLOWS:
+            # Give GitHub time to process the push event while workflows are off.
+            log("- 等待 20 秒，确认 push 事件不会触发其它 workflow ...")
+            time.sleep(20)
+            resume_workflows()
 
     if MIRROR_RELEASES and (releases or body_updates or asset_updates or FORCE):
         mirror_releases(
@@ -791,6 +866,8 @@ def main() -> int:
 
 
 def finish(has_changes: bool) -> int:
+    if DISABLED_WORKFLOWS:
+        resume_workflows()
     header = "## 上游镜像结果%s" % ("（dry-run）" if DRY_RUN else "")
     lines = [header, ""] + SUMMARY
     if ERRORS:
