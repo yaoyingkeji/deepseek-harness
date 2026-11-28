@@ -112,6 +112,7 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
   // also dispatch a DOM event the workspace module listens for.
   ipcRenderer.on(DESKTOP_IPC.notifyAction, (_event, sessionId: string | undefined) => {
     window.dispatchEvent(new CustomEvent('dsh-desktop:notify-action', { detail: sessionId }))
+  })
   // Chromium commits about:blank without Electron's cancellable navigation events.
   navigation.addEventListener('navigate', (event) => {
     if (new URL(event.destination.url).protocol === 'about:') event.preventDefault()

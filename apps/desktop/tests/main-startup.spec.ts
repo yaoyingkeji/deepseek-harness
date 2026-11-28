@@ -1568,7 +1568,6 @@ describe('desktop main startup', () => {
     } finally { harness.app.name = originalName }
   })
 
-  it.each(['http:', 'https:'] as const)('attaches %s Host socket credentials only to the owned application origin and window', async (protocol) => {
   it.each([
     ['darwin', 'Command+,'],
     ['win32', 'Control+,'],
