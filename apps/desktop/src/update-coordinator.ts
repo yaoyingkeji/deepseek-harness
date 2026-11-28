@@ -393,7 +393,10 @@ export class DesktopUpdateCoordinator {
 
   private target(): { version?: string } {
     return this.candidate === undefined ? {} : { version: this.candidate }
-  }  private async doCheck(): Promise<DesktopUpdateState> {
+  }
+
+  private async doCheck(): Promise<DesktopUpdateState> {
+    const generation = this.generation
     try {
       this.assertLive()
       if (!this.enabled()) throw new Error('desktop update: this application has no packaged update source')
@@ -402,7 +405,9 @@ export class DesktopUpdateCoordinator {
       let branchNetworkFailed = false
       try {
         const result = await this.updater.checkForUpdates()
+        if (generation !== this.generation || this.disposed) return this.current
         if (result !== null) {
+          this.cancellation = result.cancellationToken
           const version = result.updateInfo.version
           if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
           if (this.channel === 'stable' && version.includes('-')) throw new Error('desktop update: stable feed contains a prerelease')
@@ -431,6 +436,7 @@ export class DesktopUpdateCoordinator {
         return this.setState({ phase: 'idle' })
       }
       const upstream = await fetchUpstreamLatestVersion()
+      if (generation !== this.generation || this.disposed) return this.current
       const currentVersion = this.currentVersion()
       // Prefer stable release, then prerelease
       if (upstream.stableVersion !== undefined && gt(upstream.stableVersion, currentVersion)) {
@@ -450,6 +456,7 @@ export class DesktopUpdateCoordinator {
       }
       return this.setState({ phase: 'idle' })
     } catch (error) {
+      if (generation !== this.generation || this.disposed) return this.current
       return this.failure(error, 'check')
     }
   }

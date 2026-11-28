@@ -2,8 +2,10 @@
  * Local Electron shell settings, loaded once per process independently of the Host.
  * Ownership: .agents/notes/implemented/architecture/2026-10-08-desktop-shell-configuration.md.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { DESKTOP_SETTINGS_VERSION, DesktopSettingsFile } from './settings-file.ts'
 
 /** Resolved shell preferences; absent fields use the defaults without rewriting existing files. */
 export interface DesktopSettings {
@@ -75,115 +77,123 @@ export const DESKTOP_NOTIFICATION_DEFAULTS: DesktopNotificationSettings = {
   },
 }
 
+/** All branch-derived defaults that do not live in upstream's shared document. */
+function defaultSettings(): DesktopSettings {
+  return {
+    updates: { allowTestAuthPopupWindow: false },
+    window: { closeBehavior: 'hide' },
+    notifications: { ...DESKTOP_NOTIFICATION_DEFAULTS, sticky: { ...DESKTOP_NOTIFICATION_DEFAULTS.sticky } },
+  }
+}
+
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-/**
- * Read shell settings, creating the default document exclusively when missing.
- * @param userData - Electron's userData directory, independent of DSH_HOME.
- * @returns Validated settings, or defaults when reading, creating or validating fails; changes require a restart.
- */
-export function readDesktopSettings(userData: string): DesktopSettings {
-  const directory = join(userData, 'desktop')
-  const path = join(directory, 'settings.json')
-  const defaults: DesktopSettings = {
-    updates: { allowTestAuthPopupWindow: false },
-    window: { closeBehavior: 'hide' },
-    notifications: { ...DESKTOP_NOTIFICATION_DEFAULTS },
-  }
-  try {
-    let raw: string
-    try { raw = readFileSync(path, 'utf8') } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      mkdirSync(directory, { recursive: true, mode: 0o700 })
-      try { writeFileSync(path, `${JSON.stringify(defaults, null, 2)}\n`, { flag: 'wx', mode: 0o600 }) } catch (error) {
-        // An existing document belongs to the user, including one created during initialization.
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      }
-      raw = readFileSync(path, 'utf8')
-    }
-    const value: unknown = JSON.parse(raw)
-    if (!record(value) || (value.updates !== undefined && !record(value.updates))) {
-      throw new Error('expected a JSON object with an optional updates object')
-    }
-    const allow = value.updates?.allowTestAuthPopupWindow
-    if (allow !== undefined && typeof allow !== 'boolean') {
-      throw new Error('updates.allowTestAuthPopupWindow must be true or false')
-    }
-    if (value.window !== undefined && !record(value.window)) {
-      throw new Error('window must be an object')
-    }
-    const closeBehavior = value.window?.closeBehavior
-    if (closeBehavior !== undefined && closeBehavior !== 'hide' && closeBehavior !== 'quit') {
+const CATEGORIES = ['approval', 'question', 'job', 'subagent', 'credential', 'remote', 'session', 'plugin', 'schedule', 'goal'] as const
+
+/** Resolve branch window/notification preferences from the shared document. */
+function resolveBranchPreferences(document: Record<string, unknown>, allow: boolean): DesktopSettings {
+  const settings = defaultSettings()
+  let closeBehavior: DesktopCloseBehavior = 'hide'
+  const window = document.window
+  if (window !== undefined) {
+    if (!record(window)) throw new Error('window must be an object')
+    const value = window.closeBehavior
+    if (value !== undefined && value !== 'hide' && value !== 'quit') {
       throw new Error('window.closeBehavior must be "hide" or "quit"')
     }
-    if (value.notifications !== undefined && !record(value.notifications)) {
-      throw new Error('notifications must be an object')
-    }
-    const notifications: DesktopNotificationSettings = { ...DESKTOP_NOTIFICATION_DEFAULTS }
-    for (const category of ['approval', 'question', 'job', 'subagent', 'credential', 'remote', 'session', 'plugin', 'schedule', 'goal'] as const) {
-      const enabled = value.notifications?.[category]
+    if (value === 'hide' || value === 'quit') closeBehavior = value
+  }
+  const notifications = document.notifications
+  if (notifications !== undefined) {
+    if (!record(notifications)) throw new Error('notifications must be an object')
+    for (const category of CATEGORIES) {
+      const enabled = notifications[category]
       if (enabled !== undefined && typeof enabled !== 'boolean') {
         throw new Error(`notifications.${category} must be true or false`)
       }
-      notifications[category] = enabled ?? DESKTOP_NOTIFICATION_DEFAULTS[category]
+      if (typeof enabled === 'boolean') settings.notifications[category] = enabled
     }
-    const focused = value.notifications?.focused
-    if (focused !== undefined && typeof focused !== 'boolean') {
-      throw new Error('notifications.focused must be true or false')
+    for (const key of ['focused', 'nonCurrentSession', 'trayFlash'] as const) {
+      const value = notifications[key]
+      if (value !== undefined && typeof value !== 'boolean') {
+        throw new Error(`notifications.${key} must be true or false`)
+      }
+      if (typeof value === 'boolean') settings.notifications[key] = value
     }
-    notifications.focused = focused ?? DESKTOP_NOTIFICATION_DEFAULTS.focused
-    const nonCurrentSession = value.notifications?.nonCurrentSession
-    if (nonCurrentSession !== undefined && typeof nonCurrentSession !== 'boolean') {
-      throw new Error('notifications.nonCurrentSession must be true or false')
-    }
-    notifications.nonCurrentSession = nonCurrentSession ?? DESKTOP_NOTIFICATION_DEFAULTS.nonCurrentSession
-    const trayFlash = value.notifications?.trayFlash
-    if (trayFlash !== undefined && typeof trayFlash !== 'boolean') {
-      throw new Error('notifications.trayFlash must be true or false')
-    }
-    notifications.trayFlash = trayFlash ?? DESKTOP_NOTIFICATION_DEFAULTS.trayFlash
-    // Per-category sticky (timeoutType 'never'): default off except for
-    // credential and remote, where missing the popup could block the model.
-    const stickyRaw = value.notifications?.sticky
-    const sticky = { ...DESKTOP_NOTIFICATION_DEFAULTS.sticky }
-    if (stickyRaw !== undefined) {
-      if (!record(stickyRaw)) throw new Error('notifications.sticky must be an object')
-      for (const category of ['approval', 'question', 'job', 'subagent', 'credential', 'remote', 'session', 'plugin', 'schedule', 'goal'] as const) {
-        const v = stickyRaw[category]
-        if (v !== undefined && typeof v !== 'boolean') {
+    const sticky = notifications.sticky
+    if (sticky !== undefined) {
+      if (!record(sticky)) throw new Error('notifications.sticky must be an object')
+      for (const category of CATEGORIES) {
+        const value = sticky[category]
+        if (value !== undefined && typeof value !== 'boolean') {
           throw new Error(`notifications.sticky.${category} must be true or false`)
         }
-        sticky[category] = v ?? DESKTOP_NOTIFICATION_DEFAULTS.sticky[category]
+        if (typeof value === 'boolean') settings.notifications.sticky[category] = value
       }
     }
-    notifications.sticky = sticky
-    return {
-      updates: { allowTestAuthPopupWindow: allow ?? false },
-      window: { closeBehavior: closeBehavior ?? 'hide' },
-      notifications,
+  }
+  return {
+    updates: { allowTestAuthPopupWindow: allow },
+    window: { closeBehavior },
+    notifications: settings.notifications,
+  }
+}
+
+/**
+ * Initialize the upstream-owned settings document, then resolve branch
+ * window/notification preferences without replacing upstream channel fields.
+ * @param userData - Electron userData, independent of DSH_HOME.
+ * @returns Shared shell settings; invalid documents fall back to defaults.
+ */
+export async function readDesktopSettings(userData: string): Promise<DesktopSettings> {
+  const file = new DesktopSettingsFile(userData)
+  const defaults = defaultSettings()
+  const result = await file.initialize()
+  if (result.kind === 'error') {
+    try {
+      console.warn(`desktop settings: ${file.path}: using defaults because settings could not be loaded`, result.error)
+    } catch (_logError) {
+      // Diagnostic output is best effort; optional settings must not block startup.
     }
+    return defaults
+  }
+  const document = result.kind === 'ready' ? result.document as Record<string, unknown> : {}
+  const preference = result.kind === 'ready' ? result.fields.allowTestAuthPopupWindow : undefined
+  const allow = preference?.kind === 'valid' ? preference.value : false
+  try {
+    return resolveBranchPreferences(document, allow)
   } catch (error) {
     try {
-      console.warn(`desktop settings: ${path}: using defaults because settings could not be loaded`, error)
+      console.warn(`desktop settings: ${file.path}: using defaults because settings could not be loaded`, error)
     } catch (_logError) {
-      // Diagnostic output is best effort; its failure must not make optional settings fatal.
-      // TODO: Persist settings diagnostics when console output is unavailable, without blocking startup.
+      // Diagnostic output is best effort; optional settings must not block startup.
     }
     return defaults
   }
 }
 
 /**
- * Persist shell settings after a runtime change. The document is created or
- * replaced atomically enough for the single main process that owns it.
- * @param userData - Electron's userData directory, independent of DSH_HOME.
+ * Persist branch window/notification preferences through the upstream file
+ * lock, preserving version, channel, unlock state and unknown fields.
+ * @param userData - Electron userData, independent of DSH_HOME.
  * @param settings - Complete validated settings document to write.
  */
-export function writeDesktopSettings(userData: string, settings: DesktopSettings): void {
-  const directory = join(userData, 'desktop')
-  const path = join(directory, 'settings.json')
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 })
+export async function writeDesktopSettings(userData: string, settings: DesktopSettings): Promise<void> {
+  const file = new DesktopSettingsFile(userData)
+  await mkdir(dirname(file.path), { recursive: true, mode: 0o700 })
+  await withFileLock(file.path, async () => {
+    const current = await file.read()
+    const document = current.kind === 'ready' ? current.document as Record<string, unknown> : {}
+    const updates = record(document.updates) ? document.updates : {}
+    const next = {
+      ...document,
+      version: DESKTOP_SETTINGS_VERSION,
+      updates: { ...updates, allowTestAuthPopupWindow: settings.updates.allowTestAuthPopupWindow },
+      window: settings.window,
+      notifications: settings.notifications,
+    }
+    await writeFileAtomic(file.path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
+  })
 }

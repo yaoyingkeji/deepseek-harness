@@ -448,7 +448,7 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
 }
 
 async function main(): Promise<void> {
-  let desktopSettings = readDesktopSettings(app.getPath('userData'))
+  let desktopSettings = await readDesktopSettings(app.getPath('userData'))
   void pruneCrashReports(app.getPath('logs'))
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
@@ -1191,6 +1191,11 @@ async function main(): Promise<void> {
     return configurationPrompt
   }
   // The close-button behavior preference is owned by the Electron shell settings.
+  const persistDesktopSettings = (): void => {
+    void writeDesktopSettings(app.getPath('userData'), desktopSettings).catch((error: unknown) => {
+      console.error('desktop settings: write failed', error)
+    })
+  }
   ipcMain.handle(DESKTOP_IPC.windowCloseBehaviorGet, (event) => {
     assertProductSender(event)
     return desktopSettings.window.closeBehavior
@@ -1200,7 +1205,7 @@ async function main(): Promise<void> {
     if (behavior !== 'hide' && behavior !== 'quit') throw new Error('desktop close behavior: must be hide or quit')
     const next: DesktopCloseBehavior = behavior
     desktopSettings = { ...desktopSettings, window: { closeBehavior: next } }
-    writeDesktopSettings(app.getPath('userData'), desktopSettings)
+    persistDesktopSettings()
   })
 
   ipcMain.handle(DESKTOP_IPC.notify, (event, input: unknown) => {
@@ -1376,7 +1381,7 @@ async function main(): Promise<void> {
       // immediately so the icon does not keep pulsing against the user's wish.
       if (typedCategory === 'trayFlash' && !enabled) { tray?.stopFlash(); stopFlashMainWindow() }
     }
-    writeDesktopSettings(app.getPath('userData'), desktopSettings)
+    persistDesktopSettings()
   })
   ipcMain.handle(DESKTOP_IPC.notificationsReset, (event) => {
     assertProductSender(event)
@@ -1388,7 +1393,7 @@ async function main(): Promise<void> {
       ...desktopSettings,
       notifications: { ...DESKTOP_NOTIFICATION_DEFAULTS },
     }
-    writeDesktopSettings(app.getPath('userData'), desktopSettings)
+    persistDesktopSettings()
     return desktopSettings.notifications satisfies DesktopNotificationSettings
   })
 
