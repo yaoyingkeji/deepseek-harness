@@ -64,7 +64,7 @@ export const LINUX_UPDATE_RELEASE_NOTES = `linux-custom-titlebar 分支更新
  * on each build.
  * @param {NodeJS.ProcessEnv} env - Packaging environment.
  * @param {string} version - Desktop semantic version (kept for diagnostics).
- * @returns {{ channel: 'nightly', publicUrl: string }} Linux updater feed.
+ * @returns {{ channel: 'nightly' | 'stable' | 'branch', publicUrl: string }} Linux updater feed.
  */
 export function resolveDesktopLinuxUpdateConfig(env, version) {
   const url = env[DESKTOP_LINUX_UPDATE_ENV]?.trim()
