@@ -21,11 +21,10 @@ What it does
 
 Only the Python 3 standard library is used.
 
-Refs are moved through the Git Data API instead of `git push`: GITHUB_TOKEN is
-not allowed to push commits that add or change files under
-`.github/workflows/`, while the API can point a ref at any object that already
-exists in the fork network (all upstream commits do). This also means no clone
-is needed, so a run is fast and uses almost no disk.
+Refs are pushed over SSH with a write-enabled deploy key: GITHUB_TOKEN (like
+any GitHub App token) is refused when a commit adds or changes files under
+`.github/workflows/`. The deploy key is scoped to this single repository and its
+private key lives in the MIRROR_SSH_KEY secret.
 """
 
 from __future__ import annotations
@@ -35,6 +34,7 @@ import http.client
 import json
 import os
 import shutil
+import subprocess
 import sys
 import time
 import urllib.error
@@ -208,48 +208,81 @@ def collect(repo: str):
     return branches, tags, releases
 
 
-def upstream_tag_object(name: str) -> str:
-    """Exact ref object of an upstream tag (tag object when annotated)."""
-    data = api("GET", "/repos/%s/git/ref/tags/%s" % (UPSTREAM, q(name, safe="/")))
-    return (data or {}).get("object", {}).get("sha") or ""
-
-
-# -------------------------------------------------------------------- refs ---
-def get_ref_sha(name: str, kind: str = "heads") -> str | None:
-    try:
-        data = api(
-            "GET",
-            "/repos/%s/git/ref/%s/%s" % (TARGET, kind, q(name, safe="/")),
+# --------------------------------------------------------------------- git ---
+def git(*args: str, cwd: Path, check: bool = True) -> str:
+    cmd = ["git", *args]
+    log("  $ %s" % " ".join(a for a in cmd if not a.startswith("https://")))
+    proc = subprocess.run(
+        cmd,
+        cwd=str(cwd),
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    if check and proc.returncode != 0:
+        detail = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+        raise RuntimeError(
+            "git %s failed (%d): %s" % (" ".join(args), proc.returncode, detail[-2000:])
         )
-    except RuntimeError as exc:
-        if "HTTP 404" in str(exc):
-            return None
-        raise
-    return (data or {}).get("object", {}).get("sha")
+    return (proc.stdout or "") + (proc.stderr or "")
 
 
-def create_ref(name: str, sha: str, kind: str = "heads") -> None:
-    api(
-        "POST",
-        "/repos/%s/git/refs" % TARGET,
-        {"ref": "refs/%s/%s" % (kind, name), "sha": sha},
-    )
+def prepare_mirror(wd: Path) -> Path:
+    """Bare mirror of upstream; the fork is reached over SSH with a deploy key.
 
-
-def update_ref(name: str, sha: str, kind: str = "heads") -> None:
-    api(
-        "PATCH",
-        "/repos/%s/git/refs/%s/%s" % (TARGET, kind, q(name, safe="/")),
-        {"sha": sha, "force": True},
-    )
-
-
-def _upsert_ref(name: str, sha: str, kind: str = "heads") -> None:
-    """Create/update a ref on the target repo through the API."""
-    if get_ref_sha(name, kind) is None:
-        create_ref(name, sha, kind)
+    A deploy key is used instead of GITHUB_TOKEN because GitHub refuses to let
+    the Actions app create or update refs whose commits touch
+    `.github/workflows/`. Deploy keys are scoped to this single repository.
+    """
+    repo_dir = wd / "upstream.git"
+    disk = shutil.disk_usage(wd)
+    log("work dir: %s (free %.1f GiB)" % (wd, disk.free / 1024**3))
+    if not (repo_dir / "HEAD").exists():
+        if repo_dir.exists():
+            shutil.rmtree(repo_dir)
+        repo_dir.mkdir(parents=True, exist_ok=True)
+        log("initializing bare mirror ...")
+        git("init", "--bare", cwd=repo_dir)
+        git("remote", "add", "origin", "https://github.com/%s.git" % UPSTREAM, cwd=repo_dir)
     else:
-        update_ref(name, sha, kind)
+        log("reusing existing mirror clone, fetching upstream ...")
+        git("remote", "set-url", "origin", "https://github.com/%s.git" % UPSTREAM, cwd=repo_dir)
+    git(
+        "fetch",
+        "--prune",
+        "--prune-tags",
+        "--force",
+        "origin",
+        "+refs/heads/*:refs/heads/*",
+        "+refs/tags/*:refs/tags/*",
+        cwd=repo_dir,
+    )
+    git("remote", "remove", "target", cwd=repo_dir, check=False)
+    git("remote", "add", "target", "git@github.com:%s.git" % TARGET, cwd=repo_dir)
+    return repo_dir
+
+
+def push_ref(
+    repo_dir: Path,
+    refspec: str,
+    force: bool = False,
+    lease: str | None = None,
+) -> bool:
+    args = ["push", "--porcelain"]
+    if force:
+        args.append("--force-with-lease=%s" % lease if lease else "--force")
+    args += ["target", refspec]
+    try:
+        out = git(*args, cwd=repo_dir)
+        for line in out.splitlines():
+            if line.strip():
+                log("    " + line.strip())
+        return True
+    except RuntimeError as exc:
+        # The private key is never printed; strip the token just in case.
+        err(str(exc).replace(TOKEN, "***"))
+        return False
 
 
 # ---------------------------------------------------------------- branches ---
@@ -267,7 +300,7 @@ def compare_status(branch: str) -> str:
         return "unknown"
 
 
-def mirror_branches(up: dict, local: dict) -> None:
+def mirror_branches(repo_dir: Path, up: dict, local: dict) -> None:
     if not MIRROR_BRANCHES:
         note("- 分支: 已按配置跳过")
         return
@@ -291,11 +324,8 @@ def mirror_branches(up: dict, local: dict) -> None:
             if DRY_RUN:
                 note("- 分支 `%s`: 新建 -> `%s` (dry-run)" % (name, new[:12]))
                 continue
-            try:
-                create_ref(name, new)
+            if push_ref(repo_dir, "refs/heads/%s:refs/heads/%s" % (name, name)):
                 note("- 分支 `%s`: 新建 -> `%s`" % (name, new[:12]))
-            except RuntimeError as exc:
-                err("新建分支 %s 失败：%s" % (name, exc))
             continue
 
         status = compare_status(name)
@@ -310,32 +340,29 @@ def mirror_branches(up: dict, local: dict) -> None:
             if DRY_RUN:
                 note("- 备份分支 `%s` -> `%s` (dry-run)" % (backup, old[:12]))
             else:
-                try:
-                    _upsert_ref(backup, old)
-                    note("- 备份分支 `%s` -> `%s`（覆盖前的旧 head）" % (backup, old[:12]))
-                except RuntimeError as exc:
-                    err("备份分支 %s 失败，已跳过覆盖：%s" % (backup, exc))
+                if not push_ref(
+                    repo_dir,
+                    "+refs/heads/%s:refs/heads/%s" % (name, backup),
+                    force=True,
+                ):
+                    err("备份分支 %s 失败，已跳过覆盖" % backup)
                     continue
+                note("- 备份分支 `%s` -> `%s`（覆盖前的旧 head）" % (backup, old[:12]))
 
         if DRY_RUN:
             note("- 分支 `%s`: `%s` -> `%s` (dry-run)" % (name, old[:12], new[:12]))
             continue
-        try:
-            current = get_ref_sha(name)
-            if current != old:
-                err(
-                    "分支 %s 在检测后被改动（%s != %s），本次跳过"
-                    % (name, current, old)
-                )
-                continue
-            update_ref(name, new)
+        if push_ref(
+            repo_dir,
+            "+refs/heads/%s:refs/heads/%s" % (name, name),
+            force=True,
+            lease="refs/heads/%s:%s" % (name, old),
+        ):
             note("- 分支 `%s`: `%s` -> `%s`" % (name, old[:12], new[:12]))
-        except RuntimeError as exc:
-            err("更新分支 %s 失败：%s" % (name, exc))
 
 
 # -------------------------------------------------------------------- tags ---
-def mirror_tags(up: dict, local: dict) -> None:
+def mirror_tags(repo_dir: Path, up: dict, local: dict) -> None:
     if not MIRROR_TAGS:
         note("- 标签: 已按配置跳过")
         return
@@ -358,30 +385,28 @@ def mirror_tags(up: dict, local: dict) -> None:
         if DRY_RUN:
             note("- 标签 `%s` (dry-run)" % name)
             continue
-        try:
-            sha = upstream_tag_object(name)
-            create_ref(name, sha, "tags")
-            note("- 标签 `%s` -> `%s`" % (name, sha[:12]))
-        except RuntimeError as exc:
-            err("新建标签 %s 失败：%s" % (name, exc))
+        if push_ref(repo_dir, "refs/tags/%s:refs/tags/%s" % (name, name)):
+            note("- 标签 `%s` -> `%s`" % (name, up[name][:12]))
 
     for name in moved:
         if DRY_RUN:
             note("- 标签 `%s` 已存在但指向不同提交 (dry-run)" % name)
             continue
         try:
-            current = get_ref_sha(name, "tags")
-            if current != local[name]:
-                err(
-                    "标签 %s 在检测后被改动（%s != %s），本次跳过"
-                    % (name, current, local[name])
-                )
-                continue
-            sha = upstream_tag_object(name)
-            update_ref(name, sha, "tags")
-            note("- 标签 `%s` 已对齐到 `%s`" % (name, sha[:12]))
+            current = api(
+                "GET",
+                "/repos/%s/git/ref/tags/%s" % (TARGET, q(name, safe="/")),
+            )["object"]["sha"]
         except RuntimeError as exc:
-            err("对齐标签 %s 失败：%s" % (name, exc))
+            err("读取标签 %s 当前指向失败：%s" % (name, exc))
+            continue
+        if push_ref(
+            repo_dir,
+            "+refs/tags/%s:refs/tags/%s" % (name, name),
+            force=True,
+            lease="refs/tags/%s:%s" % (name, current),
+        ):
+            note("- 标签 `%s` 已对齐到 `%s`" % (name, up[name][:12]))
 
 
 # ---------------------------------------------------------------- releases ---
@@ -418,7 +443,11 @@ def release_payload(tag: str, rel: dict) -> dict:
 
 
 def tag_exists(tag: str) -> bool:
-    return get_ref_sha(tag, "tags") is not None
+    try:
+        api("GET", "/repos/%s/git/ref/tags/%s" % (TARGET, q(tag, safe="/")))
+        return True
+    except RuntimeError:
+        return False
 
 
 def _is_mirror_body(local_body: str, upstream_body: str) -> bool:
@@ -733,13 +762,15 @@ def main() -> int:
         note("- 检测结果: 上游无更新，本次不做任何改动")
         return finish(False)
 
+    repo_dir = work_dir() if DRY_RUN else prepare_mirror(work_dir())
+
     if MIRROR_BRANCHES and (branches or FORCE):
-        mirror_branches(up_b, tg_b)
+        mirror_branches(repo_dir, up_b, tg_b)
     elif not MIRROR_BRANCHES:
         note("- 分支: 已按配置跳过")
 
     if MIRROR_TAGS and (tags or FORCE):
-        mirror_tags(up_t, tg_t)
+        mirror_tags(repo_dir, up_t, tg_t)
     elif not MIRROR_TAGS:
         note("- 标签: 已按配置跳过")
 

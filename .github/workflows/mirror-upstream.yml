@@ -81,6 +81,18 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Set up deploy key
+        env:
+          MIRROR_SSH_KEY: ${{ secrets.MIRROR_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$MIRROR_SSH_KEY" > ~/.ssh/mirror_deploy_key
+          chmod 600 ~/.ssh/mirror_deploy_key
+          {
+            echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/mirror_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          } >> "$GITHUB_ENV"
+
       - name: Resolve options
         id: opt
         env:
@@ -121,8 +133,8 @@ jobs:
 
       - name: Detect and mirror
         env:
-          # 用同一仓库的 GITHUB_TOKEN：ref 通过 Git Data API 移动，不触发其它 workflow。
-          # （GITHUB_TOKEN 不允许 git push 含 .github/workflows 改动的提交，API 可以）
+          # 读 API（发布/附件）用 GITHUB_TOKEN；ref 通过 SSH deploy key 推送，
+          # 因为 GitHub 不允许 Actions 自带 token 推送含 .github/workflows 改动的提交。
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PYTHONUNBUFFERED: '1'
         run: python3 .github/scripts/mirror_upstream.py
