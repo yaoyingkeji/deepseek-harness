@@ -74,6 +74,8 @@ jobs:
     env:
       # 工作目录放在 runner 本地磁盘（绝不用 /tmp，避免小分区被写满）
       MIRROR_WORKDIR: ${{ github.workspace }}/../mirror-work
+      # 记录本次暂停的 workflow，任务被取消时兜底恢复
+      DISABLED_WORKFLOW_FILE: ${{ github.workspace }}/../disabled-workflows.txt
     steps:
       - name: Checkout default branch
         uses: actions/checkout@v7.0.1
@@ -139,6 +141,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PYTHONUNBUFFERED: '1'
         run: python3 .github/scripts/mirror_upstream.py
+
+      - name: Re-enable workflows (safety net)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -f "$DISABLED_WORKFLOW_FILE" ] || exit 0
+          while read -r id; do
+            [ -n "$id" ] || continue
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$id/enable" --silent || true
+          done < "$DISABLED_WORKFLOW_FILE"
+          rm -f "$DISABLED_WORKFLOW_FILE"
 
       - name: Show disk after
         if: always()

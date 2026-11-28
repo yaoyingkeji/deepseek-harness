@@ -476,6 +476,11 @@ def _upsert_ref(name: str, sha: str) -> None:
 DISABLED_WORKFLOWS: list = []
 
 
+def _disabled_file() -> Path | None:
+    raw = os.environ.get("DISABLED_WORKFLOW_FILE")
+    return Path(raw) if raw else None
+
+
 def suspend_workflows() -> None:
     """Temporarily disable every other workflow so the mirror push is silent.
 
@@ -485,6 +490,7 @@ def suspend_workflows() -> None:
     """
     data = api("GET", "/repos/%s/actions/workflows?per_page=100" % TARGET) or {}
     items = data.get("workflows", []) if isinstance(data, dict) else data
+    path = _disabled_file()
     for wf in items:
         if wf.get("state") != "active":
             continue
@@ -492,6 +498,9 @@ def suspend_workflows() -> None:
             continue
         api("PUT", "/repos/%s/actions/workflows/%s/disable" % (TARGET, wf["id"]))
         DISABLED_WORKFLOWS.append(wf["id"])
+        if path:
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write("%s\n" % wf["id"])
     note("- 已暂停 %d 个其它 workflow，避免镜像推送触发它们" % len(DISABLED_WORKFLOWS))
 
 
@@ -505,6 +514,9 @@ def resume_workflows() -> None:
             err("恢复 workflow %s 失败：%s" % (wid, exc))
     if ids:
         note("- 已恢复 %d 个 workflow" % len(ids))
+    path = _disabled_file()
+    if path and path.exists():
+        path.unlink()
 
 
 def tag_exists(tag: str) -> bool:
