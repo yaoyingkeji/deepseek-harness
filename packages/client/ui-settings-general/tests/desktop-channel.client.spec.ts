@@ -12,6 +12,7 @@ function fixture() {
   const unsubscribe = vi.fn()
   const select = vi.fn(() => set.promise)
   const source = new DesktopChannelSource({ get: () => get.promise, set: select,
+    unlock: async () => ({ kind: 'unchanged' as const, state: nightly }),
     subscribe(next) { listener = next; return unsubscribe } })
   return { source, get, set, select, unsubscribe, emit: (state: DesktopChannelState) => { listener(state) } }
 }

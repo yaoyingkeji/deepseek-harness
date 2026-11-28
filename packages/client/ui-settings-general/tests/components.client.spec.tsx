@@ -485,7 +485,8 @@ it('hides the channel row while locked, shows load errors, and waits for an expl
 it('keeps the failure toast after Settings unmounts and rolls back the remounted selector', async () => {
   const state: DesktopChannelState = { channel: 'nightly', unlocked: true, changing: false }
   const reply = Promise.withResolvers<DesktopChannelChangeResult>()
-  const source = new DesktopChannelSource({ get: async () => state, set: () => reply.promise, subscribe: () => () => {} })
+  const source = new DesktopChannelSource({ get: async () => state, set: () => reply.promise,
+    unlock: async () => ({ kind: 'unchanged' as const, state }), subscribe: () => () => {} })
   const useChannel = bindSnapshotSelector(source.store)
   const select = (channel: 'nightly' | 'stable') => source.select(channel)
   const row = render(<DesktopChannelRow {...kit} t={t} useChannel={useChannel} select={select} />)

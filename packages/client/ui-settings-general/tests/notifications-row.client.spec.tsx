@@ -3,10 +3,10 @@
  * Desktop notification category switches: per-category toggles, the all-on /
  * all-off quick control, and best-effort persistence without clobbering.
  */
-import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
+import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { allowAllAccess, contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
+import { allowAllAccess, contextMenuHook, responsiveHooks, themeHooks } from '@deepseek-ai/dsh-client-test-runtime'
 import type { TriggerContentProps } from '../src/client/chrome.tsx'
 import { en } from '../src/client/locales.ts'
 import { DesktopNotificationsRow, type DesktopNotificationsRowInjected } from '../src/client/DesktopNotificationsRow.tsx'
@@ -26,6 +26,7 @@ const kit = {
   usePanelInfo, useSessionRetainInfo: () => undefined, useResource, useWorkspaces: unusedHook,
   useContextMenu: contextMenuHook(),
   ...allowAllAccess,
+  ...responsiveHooks(), ...themeHooks(),
 }
 
 /** Bridge over an in-memory settings snapshot with call spies. */
