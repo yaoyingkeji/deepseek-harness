@@ -26,7 +26,7 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 | **上游同步** | ✅ 已同步，0 commits behind |
 | **定制版 Linux 发行包**（`linux-custom-titlebar`） | ✅ 待下次构建刷新（当前更新源版本见下） |
 | **官方版 Linux 发行包**（`linux-package-official`） | ✅ 待同步上游后重新构建刷新 |
-| **自动更新源** | ✅ `linux-latest` → `v0.2.3-alpha.3.20261129.515-linux-x64-custom`<br>✅ `linux-latest-official` → `0.2.3-alpha.3.20261129.515` |
+| **自动更新源** | ✅ `linux-latest` → `v0.2.3-alpha.3.20261129.516-linux-x64-custom`<br>✅ `linux-latest-official` → `0.2.3-alpha.3.20261129.516` |
 
 > 本表在每次云端构建发布后由 GitHub Actions 自动刷新，无需手工维护。查看 [Actions 面板](https://github.com/yaoyingkeji/deepseek-harness/actions/workflows/384236203)。
 
