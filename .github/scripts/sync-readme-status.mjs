@@ -67,7 +67,9 @@ const upstream = upstreamTag()
 
 /** Replace one status row by its leading label. */
 function replaceRow(content, label, value) {
-  const pattern = new RegExp(`^(\\| \\*\\*${label}\\*\\* \\| ).*?( \\|)$`, 'mu')
+  // The label may carry an extra qualifier, e.g.
+  // `| **定制版 Linux 发行包**（`linux-custom-titlebar`） | ... |`.
+  const pattern = new RegExp(`^(\\| \\*\\*${label}\\*\\*.*?\\| ).*?( \\|)$`, 'mu')
   if (!pattern.test(content)) return content
   return content.replace(pattern, `$1${value}$2`)
 }
