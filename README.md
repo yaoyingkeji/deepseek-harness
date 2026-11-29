@@ -46,8 +46,8 @@ Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://de
 
 ```bash
 # AppImage
-chmod +x deepseek-harness-*-linux-x64.AppImage
-./deepseek-harness-*-linux-x64.AppImage
+chmod +x deepseek-harness-*-x86_64.AppImage
+./deepseek-harness-*-x86_64.AppImage
 
 # deb
 sudo dpkg -i deepseek-harness_*_amd64.deb
