@@ -161,6 +161,10 @@ export function createElectronBuilderConfig(
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
   const productVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
+  // electron-builder sanitizes Debian versions with `version.replace(/-/g, "~")`.
+  // Use the same value in the deb artifact name so the filename version matches
+  // the control file's Version field (e.g. 0.2.3~alpha.3.20261129.524).
+  const debVersion = buildVersion.replace(/-/g, '~')
   const update = unsigned ? undefined : resolvedPlatform === 'linux'
     ? resolveDesktopLinuxUpdateConfig(env, productVersion)
     : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
@@ -198,7 +202,9 @@ export function createElectronBuilderConfig(
       artifactName: `deepseek-harness-\${version}-\${arch}${output.suffix}.\${ext}`,
     },
     deb: {
-      artifactName: `deepseek-harness_\${version}_\${arch}${output.suffix}.\${ext}`,
+      // `debVersion` is embedded at config load time; `${arch}` and `${ext}` remain
+      // electron-builder macros and are expanded per target.
+      artifactName: `deepseek-harness_${debVersion}_\${arch}${output.suffix}.\${ext}`,
     },
     directories: { output: output.directory },
     asar: true,
