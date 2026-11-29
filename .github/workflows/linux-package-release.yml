@@ -528,7 +528,7 @@ jobs:
 
           此 Release 是 DeepSeek Harness Linux x64 **定制优化版** 的自动更新源。每次云端构建成功后，GitHub Actions 自动刷新此 Release 至最新版本。应用内「检查更新」即读取此页面的制品元数据判断是否有新版本。
 
-          > 此 Release 会被 GitHub 标记为 Latest；`linux-latest` tag 每次构建都会指向本次提交。版本化独立 Release 保持 Pre-release，避免与自动更新源争抢 Latest 标记。
+          > 此 Release 每次构建都会重新创建，因此发布时间最新并排在 Releases 列表最前；GitHub 会将其标记为 Latest。版本化独立 Release 保持 Pre-release，避免争抢 Latest 标记。
 
           | 属性 | 值 |
           |------|-----|
@@ -589,7 +589,7 @@ jobs:
 
           This release is the **auto-update feed** for DeepSeek Harness Linux x64 Custom Edition. After every successful cloud build, GitHub Actions automatically refreshes this release to the latest version. The in-app "Check for Updates" reads artifact metadata from this page to detect new versions.
 
-          > GitHub marks this release as Latest, and the `linux-latest` tag is moved to the built commit on every run. Versioned releases stay marked as pre-releases so they do not compete for the Latest badge.
+          > This release is recreated on every build, so its publish time is refreshed and it stays at the top of the Releases list; GitHub marks it as Latest. Versioned releases stay marked as pre-releases so they do not compete for the Latest badge.
 
           | Property | Value |
           |----------|-------|
@@ -609,54 +609,25 @@ jobs:
           LATEST_EOF
           )
           LATEST_NOTES="${LATEST_NOTES//__VERSION__/$VERSION}"
-          # Move the floating tag to the exact commit that produced this build.
-          # `gh release edit --target` does not relocate an existing tag ref, so
-          # update the ref through the API instead (force is safe for this alias).
-          move_latest_tag() {
-            gh api "repos/${{ github.repository }}/git/refs/tags/$LATEST_TAG" \
-              --method PATCH \
-              -f sha="$GITHUB_SHA" \
-              -F force=true >/dev/null 2>&1 \
-              || gh api "repos/${{ github.repository }}/git/refs/tags" \
-                --method POST \
-                -f ref="refs/tags/$LATEST_TAG" \
-                -f sha="$GITHUB_SHA" >/dev/null
-          }
-
-          # Update the latest release in place when it already exists, so the
-          # auto-update feed never disappears if gh release create errors out.
-          # This is the only release marked Latest; versioned alpha releases stay
-          # prereleases so the GitHub badge always points to the installable feed.
-          if gh release view "$LATEST_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            for asset in $(gh release view "$LATEST_TAG" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' 2>/dev/null); do
-              gh release delete-asset "$LATEST_TAG" "$asset" --yes --repo "${{ github.repository }}" 2>/dev/null || true
-            done
-            gh release upload "$LATEST_TAG" \
-              "$ARTIFACTS"/*.AppImage \
-              "$ARTIFACTS"/*.deb \
-              "$ARTIFACTS"/SHA256SUMS.* \
-              "$ARTIFACTS"/*.yml \
-              --repo "${{ github.repository }}"
-            move_latest_tag
-            gh release edit "$LATEST_TAG" \
-              --repo "${{ github.repository }}" \
-              --title "DeepSeek Harness ${VERSION} (Linux x64 · latest)" \
-              --notes "$LATEST_NOTES" \
-              --prerelease=false \
-              --latest
-          else
-            move_latest_tag
-            gh release create "$LATEST_TAG" \
-              "$ARTIFACTS"/*.AppImage \
-              "$ARTIFACTS"/*.deb \
-              "$ARTIFACTS"/SHA256SUMS.* \
-              "$ARTIFACTS"/*.yml \
-              --repo "${{ github.repository }}" \
-              --verify-tag \
-              --title "DeepSeek Harness ${VERSION} (Linux x64 · latest)" \
-              --notes "$LATEST_NOTES" \
-              --latest
-          fi
+          # Recreate the fixed release on every build. Editing it in place keeps
+          # its original publish date, which buries the auto-update feed below
+          # newer versioned releases. Delete-then-create refreshes the publish
+          # time so linux-latest stays at the top of the Releases page and is
+          # the only release marked Latest. Assets are attached atomically by
+          # `gh release create`, so the feed is unavailable only for seconds.
+          gh release delete "$LATEST_TAG" --yes --cleanup-tag --repo "${{ github.repository }}" 2>/dev/null || true
+          gh api "repos/${{ github.repository }}/git/refs/tags/$LATEST_TAG" \
+            --method DELETE >/dev/null 2>&1 || true
+          gh release create "$LATEST_TAG" \
+            "$ARTIFACTS"/*.AppImage \
+            "$ARTIFACTS"/*.deb \
+            "$ARTIFACTS"/SHA256SUMS.* \
+            "$ARTIFACTS"/*.yml \
+            --repo "${{ github.repository }}" \
+            --target "$GITHUB_SHA" \
+            --title "DeepSeek Harness ${VERSION} (Linux x64 · latest)" \
+            --notes "$LATEST_NOTES" \
+            --latest
 
       - name: 刷新 linux-latest-official 自动更新源（官方构建版）
         if: (github.event_name == 'push' || inputs.publish) && env.BUILD_BRANCH == 'linux-package-official'
