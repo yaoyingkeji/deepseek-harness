@@ -15,7 +15,6 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 | 分支 | 用途 | 构建产物 |
 |------|------|----------|
 | **[`linux-custom-titlebar`](https://github.com/yaoyingkeji/deepseek-harness/tree/linux-custom-titlebar)**（默认） | 定制优化版：自定义标题栏、系统托盘、桌面通知、自动更新 | `v*-linux-x64-custom` |
-| **[`linux-package-official`](https://github.com/yaoyingkeji/deepseek-harness/tree/linux-package-official)** | 官方上游版：目标为仅引入 Linux 打包基建（当前待同步上游） | `v*-linux-x64-official` |
 | **[`master`](https://github.com/yaoyingkeji/deepseek-harness/tree/master)** | 纯上游镜像，不含任何 Linux 分支改动 | — |
 
 ### 检查更新
@@ -25,8 +24,7 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 | **上游最新版本** | `v0.2.3-alpha.3`（`dsh-v0.2.3-alpha.3`） |
 | **上游同步** | ✅ 已同步，0 commits behind |
 | **定制版 Linux 发行包**（`linux-custom-titlebar`） | ✅ 待下次构建刷新（当前更新源版本见下） |
-| **官方版 Linux 发行包**（`linux-package-official`） | ✅ 待同步上游后重新构建刷新 |
-| **自动更新源** | ✅ `linux-latest` → `v0.2.3-alpha.3.20261129.517-linux-x64-custom`<br>✅ `linux-latest-official` → `0.2.3-alpha.3.20261129.517` |
+| **自动更新源** | ✅ `linux-latest` → `v0.2.3-alpha.3.20261129.517-linux-x64-custom` |
 
 > 本表在每次云端构建发布后由 GitHub Actions 自动刷新，无需手工维护。查看 [Actions 面板](https://github.com/yaoyingkeji/deepseek-harness/actions/workflows/384236203)。
 
@@ -76,14 +74,6 @@ sudo dpkg -i deepseek-harness_*_amd64.deb
 | 系统资源占用 |
 | :---: |
 | ![系统资源占用](docs/screenshots/linux-custom-titlebar/screenshot-09-system-resource.png) |
-
-### `linux-package-official` — 官方上游版
-
-目标为与上游 `master` 功能一致、仅额外注入 Linux 打包基础设施（`linux-x64` 构建目标、`electron-builder` 配置、`package-linux.sh` 脚本），不做 UI 或功能性修改。当前该分支尚未同步到最新上游（相对 `841f76d3` 落后约 1150 个提交），请以 `master` 为准；同步后将重新构建。应用内「检查更新」指向 `linux-latest-official` 自动更新源。
-
-#### 下载安装
-
-前往 [Releases 页面](https://github.com/yaoyingkeji/deepseek-harness/releases)，查找 `v*-linux-x64-official` 标签下载。
 
 ### `master` — 纯上游镜像
 

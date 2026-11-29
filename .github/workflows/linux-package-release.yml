@@ -1,5 +1,5 @@
 # 构建 DeepSeek Harness 桌面版 Linux x64 包（AppImage + deb）并发布 GitHub Release。
-# 支持两个分支：linux-custom-titlebar（定制优化版）与 linux-package-official（官方上游版）。
+# 仅构建并发布 linux-custom-titlebar（定制优化版）的 Linux x64 包。
 # 文件名含分支标识以区分，发布说明中英双语。
 name: Linux x64 打包与发布 (AppImage + deb)
 
@@ -8,7 +8,6 @@ on:
   push:
     branches:
       - linux-custom-titlebar
-      - linux-package-official
     paths-ignore:
       - 'README.md'
       - 'README.zh.md'
@@ -16,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: '构建分支：linux-custom-titlebar（定制优化版）/ linux-package-official（官方上游版）。留空则使用当前触发分支。'
+        description: '构建分支：仅支持 linux-custom-titlebar（定制优化版）。留空则使用当前触发分支。'
         type: string
         default: ''
         required: false
@@ -41,6 +40,7 @@ env:
 
 jobs:
   package:
+    if: github.ref_name != 'linux-package-official' && github.event.inputs.branch != 'linux-package-official'
     name: 构建 ${{ github.event.inputs.branch || github.ref_name }} · AppImage + deb
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -56,13 +56,12 @@ jobs:
         id: branch
         run: |
           BRANCH="${BUILD_BRANCH}"
-          if [ "$BRANCH" = "linux-custom-titlebar" ]; then
-            echo "slug=custom" >> "$GITHUB_OUTPUT"
-            echo "name_suffix=定制优化版" >> "$GITHUB_OUTPUT"
-          else
-            echo "slug=official" >> "$GITHUB_OUTPUT"
-            echo "name_suffix=官方上游版" >> "$GITHUB_OUTPUT"
+          if [ "$BRANCH" != "linux-custom-titlebar" ]; then
+            echo "unsupported build branch: $BRANCH" >&2
+            exit 1
           fi
+          echo "slug=custom" >> "$GITHUB_OUTPUT"
+          echo "name_suffix=定制优化版" >> "$GITHUB_OUTPUT"
 
       - name: 配置缓存目录
         run: |
@@ -99,13 +98,6 @@ jobs:
 
       - name: 构建官方 workspace
         run: pnpm run build:official
-
-      - name: 配置 Linux 更新源与发布说明
-        id: linux-update
-        if: env.BUILD_BRANCH == 'linux-package-official'
-        run: |
-          echo "DSH_DESKTOP_LINUX_UPDATE_URL=https://github.com/yaoyingkeji/deepseek-harness/releases/download/linux-latest-official/" >> "$GITHUB_ENV"
-          echo "DSH_DESKTOP_LINUX_RELEASE_NOTES=linux-package-official 分支构建 / Official upstream build" >> "$GITHUB_ENV"
 
       - name: 确定版本号
         id: version
@@ -149,9 +141,7 @@ jobs:
           SUFFIX_CN="${{ steps.branch.outputs.name_suffix }}"
           ARTIFACTS="apps/desktop/.desktop-build/targets/linux-x64/artifacts"
           TAG="v${VERSION}-linux-x64-${SLUG}"
-          BRANCH="${{ env.BUILD_BRANCH }}"
 
-          if [ "$BRANCH" = "linux-custom-titlebar" ]; then
           NOTES=$(cat <<'NOTES_EOF'
           ## 中文
 
@@ -340,124 +330,6 @@ jobs:
           NOTES_EOF
           )
           NOTES="${NOTES//__VERSION__/$VERSION}"
-          else
-          NOTES=$(cat <<'NOTES_EOF'
-          ## 中文
-
-          本 Release 由 GitHub Actions 在 **ubuntu-24.04** 云端自动构建，源码来自 `linux-package-official` 分支。
-
-          ### 分支说明
-
-          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的**官方上游版**，功能与上游 `master` 完全一致。
-
-          > 仓库地址：[yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness)（分支 `linux-package-official`）
-
-          #### 与上游的区别
-
-          本分支**仅额外注入 Linux 打包基础设施**，不做任何 UI 或功能性修改：
-
-          - `linux-x64` 构建目标与 `electron-builder` 配置
-          - `package-linux.sh` 一键打包脚本
-          - 应用内「检查更新」指向 `linux-latest-official` 自动更新源
-
-          适合需要官方原版体验、且希望享受自动更新便利的用户。
-
-          #### 自动构建说明
-
-          本分支每次推送代码即自动触发云端构建（README / docs 变更除外），构建成功后同时执行：
-
-          - 发布版本化 Release（本页面）
-          - 刷新 `linux-latest-official` 自动更新源
-
-          ### 制品
-
-          | 制品 | 类型 | 说明 |
-          |------|------|------|
-          | `deepseek-harness-__VERSION__-linux-x64.AppImage` | AppImage | 免安装，添加执行权限即可运行 |
-          | `deepseek-harness___VERSION___amd64.deb` | deb | Debian / Ubuntu 系统安装包 |
-          | `SHA256SUMS.official-__VERSION__` | 校验文件 | 下载后请核对哈希值，确保文件完整 |
-
-          ### 安装
-
-          ```bash
-          # AppImage
-          chmod +x deepseek-harness-__VERSION__-linux-x64.AppImage
-          ./deepseek-harness-__VERSION__-linux-x64.AppImage
-
-          # deb
-          sudo dpkg -i deepseek-harness___VERSION___amd64.deb
-          ```
-
-          ### 构建信息
-
-          - 版本号：__VERSION__
-          - 分支：`linux-package-official`（官方上游版）
-          - 构建触发：代码推送自动构建并发布
-          - 构建环境：GitHub Actions · ubuntu-24.04
-
-          ---
-
-          ## English
-
-          This release is built automatically by GitHub Actions on a **ubuntu-24.04** runner from the `linux-package-official` branch.
-
-          ### Branch Description
-
-          An **official upstream build** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness), functionally identical to upstream `master`.
-
-          > Repository: [yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness) (branch `linux-package-official`)
-
-          #### Differences from Upstream
-
-          This branch **only adds Linux packaging infrastructure** — no UI or functional changes:
-
-          - `linux-x64` build target and `electron-builder` configuration
-          - `package-linux.sh` one-shot packaging script
-          - In-app "Check for Updates" points to the `linux-latest-official` auto-update feed
-
-          Ideal for users who want the authentic upstream experience with the convenience of auto-update.
-
-          #### Automatic Builds
-
-          Every push to this branch (except README / docs) triggers a cloud build, which upon success:
-
-          - Publishes a versioned Release (this page)
-          - Refreshes the `linux-latest-official` auto-update feed
-
-          ### Artifacts
-
-          | Artifact | Type | Description |
-          |----------|------|-------------|
-          | `deepseek-harness-__VERSION__-linux-x64.AppImage` | AppImage | Portable — make executable and run |
-          | `deepseek-harness___VERSION___amd64.deb` | deb | Debian / Ubuntu system package |
-          | `SHA256SUMS.official-__VERSION__` | Checksums | Verify file integrity after download |
-
-          ### Installation
-
-          ```bash
-          # AppImage
-          chmod +x deepseek-harness-__VERSION__-linux-x64.AppImage
-          ./deepseek-harness-__VERSION__-linux-x64.AppImage
-
-          # deb
-          sudo dpkg -i deepseek-harness___VERSION___amd64.deb
-          ```
-
-          ### Build Info
-
-          - Version: __VERSION__
-          - Branch: `linux-package-official` (Official Upstream Edition)
-          - Trigger: automatic on push
-          - Runner: GitHub Actions · ubuntu-24.04
-
-          ---
-
-          源码 / Source: https://github.com/deepseek-ai/deepseek-harness
-          Fork: https://github.com/yaoyingkeji/deepseek-harness
-          NOTES_EOF
-          )
-          NOTES="${NOTES//__VERSION__/$VERSION}"
-          fi
 
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" \
@@ -629,115 +501,6 @@ jobs:
             --notes "$LATEST_NOTES" \
             --latest
 
-      - name: 刷新 linux-latest-official 自动更新源（官方构建版）
-        if: (github.event_name == 'push' || inputs.publish) && env.BUILD_BRANCH == 'linux-package-official'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          VERSION="${{ steps.version.outputs.version }}"
-          ARTIFACTS="apps/desktop/.desktop-build/targets/linux-x64/artifacts"
-          LATEST_TAG="linux-latest-official"
-          LATEST_NOTES=$(cat <<'LATEST_EOF'
-          ## 中文
-
-          ### 分支说明
-
-          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的**官方上游版**，功能与上游 `master` 完全一致。
-
-          > 仓库地址：[yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness)（分支 `linux-package-official`）
-
-          本分支**仅额外注入 Linux 打包基础设施**，不做任何 UI 或功能性修改：
-
-          - `linux-x64` 构建目标与 `electron-builder` 配置
-          - `package-linux.sh` 一键打包脚本
-          - 应用内「检查更新」指向此 `linux-latest-official` 自动更新源
-
-          适合需要官方原版体验、且希望享受自动更新便利的用户。
-
-          ### 自动更新源
-
-          此 Release 是 DeepSeek Harness Linux x64 **官方上游版** 的自动更新源。每次云端构建成功后，GitHub Actions 自动刷新此 Release 至最新版本。应用内「检查更新」即读取此页面的制品元数据判断是否有新版本。
-
-          | 属性 | 值 |
-          |------|-----|
-          | 当前版本 | __VERSION__ |
-          | 来源分支 | `linux-package-official` |
-          | 构建环境 | GitHub Actions · ubuntu-24.04 |
-          | 更新方式 | 应用内「通用设置 → 检查更新」，AppImage 自动下载安装 |
-
-          版本化独立构建见：[`v__VERSION__-linux-x64-official`](https://github.com/yaoyingkeji/deepseek-harness/releases/tag/v__VERSION__-linux-x64-official)
-
-          仓库浏览与下载：[Releases 页面](https://github.com/yaoyingkeji/deepseek-harness/releases)
-
-          ---
-
-          ## English
-
-          ### Branch Description
-
-          An **official upstream build** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness), functionally identical to upstream `master`.
-
-          > Repository: [yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness) (branch `linux-package-official`)
-
-          This branch **only adds Linux packaging infrastructure** — no UI or functional changes:
-
-          - `linux-x64` build target and `electron-builder` configuration
-          - `package-linux.sh` one-shot packaging script
-          - In-app "Check for Updates" points to this `linux-latest-official` auto-update feed
-
-          Ideal for users who want the authentic upstream experience with the convenience of auto-update.
-
-          ### Auto-Update Feed
-
-          This release is the **auto-update feed** for DeepSeek Harness Linux x64 Official Edition. After every successful cloud build, GitHub Actions automatically refreshes this release to the latest version. The in-app "Check for Updates" reads artifact metadata from this page to detect new versions.
-
-          | Property | Value |
-          |----------|-------|
-          | Current Version | __VERSION__ |
-          | Source Branch | `linux-package-official` |
-          | Runner | GitHub Actions · ubuntu-24.04 |
-          | Update Method | In-app "General Settings → Check for Updates"; AppImage auto-downloads and installs |
-
-          Versioned build: [`v__VERSION__-linux-x64-official`](https://github.com/yaoyingkeji/deepseek-harness/releases/tag/v__VERSION__-linux-x64-official)
-
-          Browse & download: [Releases page](https://github.com/yaoyingkeji/deepseek-harness/releases)
-
-          ---
-
-          源码 / Source: https://github.com/deepseek-ai/deepseek-harness
-          Fork: https://github.com/yaoyingkeji/deepseek-harness
-          LATEST_EOF
-          )
-          LATEST_NOTES="${LATEST_NOTES//__VERSION__/$VERSION}"
-          if gh release view "$LATEST_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            for asset in $(gh release view "$LATEST_TAG" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' 2>/dev/null); do
-              gh release delete-asset "$LATEST_TAG" "$asset" --yes --repo "${{ github.repository }}" 2>/dev/null || true
-            done
-            gh release upload "$LATEST_TAG" \
-              "$ARTIFACTS"/*.AppImage \
-              "$ARTIFACTS"/*.deb \
-              "$ARTIFACTS"/SHA256SUMS.* \
-              "$ARTIFACTS"/*.yml \
-              --repo "${{ github.repository }}"
-            gh release edit "$LATEST_TAG" \
-              --repo "${{ github.repository }}" \
-              --target "$GITHUB_SHA" \
-              --title "DeepSeek Harness ${VERSION} (Linux x64 · latest-official)" \
-              --notes "$LATEST_NOTES" \
-              --prerelease
-          else
-            gh release create "$LATEST_TAG" \
-              "$ARTIFACTS"/*.AppImage \
-              "$ARTIFACTS"/*.deb \
-              "$ARTIFACTS"/SHA256SUMS.* \
-              "$ARTIFACTS"/*.yml \
-              --repo "${{ github.repository }}" \
-              --target "$GITHUB_SHA" \
-              --title "DeepSeek Harness ${VERSION} (Linux x64 · latest-official)" \
-              --notes "$LATEST_NOTES" \
-              --prerelease
-          fi
 
       - name: 同步 README 状态表
         if: github.event_name == 'push' || inputs.publish

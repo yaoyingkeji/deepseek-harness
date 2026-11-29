@@ -63,7 +63,6 @@ function upstreamTag() {
 }
 
 const customTag = newestTag(`v${version}-linux-x64-custom`)
-const officialTag = newestTag(`v${version}-linux-x64-official`)
 const upstream = upstreamTag()
 
 /** Replace one status row by its leading label. */
@@ -73,15 +72,11 @@ function replaceRow(content, label, value) {
   return content.replace(pattern, `$1${value}$2`)
 }
 
-/** Build the two release-package rows from the tags that actually exist. */
-function packageRows(language) {
-  const custom = customTag === undefined
+/** Build the custom release-package row from the tag that actually exists. */
+function packageRow(language) {
+  return customTag === undefined
     ? (language === 'zh' ? `⏳ 未发布（\`v${version}-linux-x64-custom\` 构建中）` : `⏳ Not published (\`v${version}-linux-x64-custom\` building)`)
     : (language === 'zh' ? `✅ \`${customTag}\`` : `✅ \`${customTag}\``)
-  const official = officialTag === undefined
-    ? (language === 'zh' ? `⏳ 未发布（\`v${version}-linux-x64-official\` 构建中）` : `⏳ Not published (\`v${version}-linux-x64-official\` building)`)
-    : (language === 'zh' ? `✅ \`${officialTag}\`` : `✅ \`${officialTag}\``)
-  return { custom, official }
 }
 
 /** Refresh one README file in place, keeping its own label language. */
@@ -93,17 +88,15 @@ function syncReadme(path) {
     console.error(`skip: ${path} is absent`)
     return
   }
-  const { custom, official } = packageRows(path.endsWith('.zh.md') ? 'zh' : 'en')
+  const custom = packageRow(path.endsWith('.zh.md') ? 'zh' : 'en')
   content = replaceRow(content, '定制版 Linux 发行包', custom)
-  content = replaceRow(content, '官方版 Linux 发行包', official)
   content = replaceRow(content, 'Custom Linux package', custom)
-  content = replaceRow(content, 'Official Linux package', official)
   if (upstream !== undefined) {
     content = replaceRow(content, '上游最新版本', `\`${upstream.slice(4)}\`（\`${upstream}\`）`)
     content = replaceRow(content, 'Upstream latest', `\`${upstream.slice(4)}\` (\`${upstream}\`)`)
-    content = replaceRow(content, '自动更新源', `✅ \`linux-latest\` → \`${customTag ?? version}\`<br>✅ \`linux-latest-official\` → \`${officialTag ?? version}\``)
-    content = replaceRow(content, 'Update feed', `✅ \`linux-latest\` → \`${customTag ?? version}\`<br>✅ \`linux-latest-official\` → \`${officialTag ?? version}\``)
   }
+  content = replaceRow(content, '自动更新源', `✅ \`linux-latest\` → \`${customTag ?? version}\``)
+  content = replaceRow(content, 'Update feed', `✅ \`linux-latest\` → \`${customTag ?? version}\``)
   writeFileSync(path, content)
   console.log(`updated ${path}`)
 }
