@@ -482,11 +482,11 @@ jobs:
           )
           LATEST_NOTES="${LATEST_NOTES//__VERSION__/$VERSION}"
           # Recreate the fixed release on every build. Editing it in place keeps
-          # its original publish date, which buries the auto-update feed below
-          # newer versioned releases. Delete-then-create refreshes the publish
-          # time so linux-latest stays at the top of the Releases page and is
-          # the only release marked Latest. Assets are attached atomically by
-          # `gh release create`, so the feed is unavailable only for seconds.
+          # its original publish date; delete-then-create refreshes the publish
+          # time and keeps linux-latest as the only release marked Latest.
+          # GitHub controls the Releases list order, so this does not guarantee
+          # a top position. Assets are attached atomically by `gh release
+          # create`, so the feed is unavailable only for seconds.
           gh release delete "$LATEST_TAG" --yes --cleanup-tag --repo "${{ github.repository }}" 2>/dev/null || true
           gh api "repos/${{ github.repository }}/git/refs/tags/$LATEST_TAG" \
             --method DELETE >/dev/null 2>&1 || true
