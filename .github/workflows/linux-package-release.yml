@@ -319,7 +319,7 @@ jobs:
           ### Build Info
 
           - Version: __VERSION__
-          - Branch: `linux-custom-titlebar` (Custom Edition)
+          - Branch: `linux-custom-titlebar` (Linux Desktop Edition)
           - Trigger: automatic on push
           - Runner: GitHub Actions · ubuntu-24.04
 
@@ -343,7 +343,7 @@ jobs:
             --notes "$NOTES" \
             --prerelease
 
-      - name: 刷新 linux-latest 自动更新源（仅定制版）
+      - name: 刷新 linux-latest 自动更新源（仅 Linux桌面版）
         if: (github.event_name == 'push' || inputs.publish) && env.BUILD_BRANCH == 'linux-custom-titlebar'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -459,7 +459,7 @@ jobs:
 
           ### Auto-Update Feed
 
-          This release is the **auto-update feed** for DeepSeek Harness Linux x64 Custom Edition. After every successful cloud build, GitHub Actions automatically refreshes this release to the latest version. The in-app "Check for Updates" reads artifact metadata from this page to detect new versions.
+          This release is the **auto-update feed** for DeepSeek Harness Linux Desktop Edition (Linux x64). After every successful cloud build, GitHub Actions automatically refreshes this release to the latest version. The in-app "Check for Updates" reads artifact metadata from this page to detect new versions.
 
           > This release is recreated on every build so its publish time is refreshed, and GitHub marks it as Latest. Versioned releases stay marked as pre-releases so they do not compete for the Latest badge. GitHub controls the Releases list order, so this release is not guaranteed to appear first.
 

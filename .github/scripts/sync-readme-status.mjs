@@ -68,7 +68,7 @@ const upstream = upstreamTag()
 /** Replace one status row by its leading label. */
 function replaceRow(content, label, value) {
   // The label may carry an extra qualifier, e.g.
-  // `| **定制版 Linux 发行包**（`linux-custom-titlebar`） | ... |`.
+  // `| **Linux桌面版发行包**（`linux-custom-titlebar`） | ... |`.
   const pattern = new RegExp(`^(\\| \\*\\*${label}\\*\\*.*?\\| ).*?( \\|)$`, 'mu')
   if (!pattern.test(content)) return content
   return content.replace(pattern, `$1${value}$2`)
@@ -91,8 +91,8 @@ function syncReadme(path) {
     return
   }
   const custom = packageRow(path.endsWith('.zh.md') ? 'zh' : 'en')
-  content = replaceRow(content, '定制版 Linux 发行包', custom)
-  content = replaceRow(content, 'Custom Linux package', custom)
+  content = replaceRow(content, 'Linux桌面版发行包', custom)
+  content = replaceRow(content, 'Linux Desktop package', custom)
   if (upstream !== undefined) {
     content = replaceRow(content, '上游最新版本', `\`${upstream.slice(4)}\`（\`${upstream}\`）`)
     content = replaceRow(content, 'Upstream latest', `\`${upstream.slice(4)}\` (\`${upstream}\`)`)
