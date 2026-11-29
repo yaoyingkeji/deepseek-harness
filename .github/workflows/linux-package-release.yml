@@ -528,6 +528,8 @@ jobs:
 
           此 Release 是 DeepSeek Harness Linux x64 **定制优化版** 的自动更新源。每次云端构建成功后，GitHub Actions 自动刷新此 Release 至最新版本。应用内「检查更新」即读取此页面的制品元数据判断是否有新版本。
 
+          > 此 Release 会被 GitHub 标记为 Latest；`linux-latest` tag 每次构建都会指向本次提交。版本化独立 Release 保持 Pre-release，避免与自动更新源争抢 Latest 标记。
+
           | 属性 | 值 |
           |------|-----|
           | 当前版本 | __VERSION__ |
@@ -587,6 +589,8 @@ jobs:
 
           This release is the **auto-update feed** for DeepSeek Harness Linux x64 Custom Edition. After every successful cloud build, GitHub Actions automatically refreshes this release to the latest version. The in-app "Check for Updates" reads artifact metadata from this page to detect new versions.
 
+          > GitHub marks this release as Latest, and the `linux-latest` tag is moved to the built commit on every run. Versioned releases stay marked as pre-releases so they do not compete for the Latest badge.
+
           | Property | Value |
           |----------|-------|
           | Current Version | __VERSION__ |
@@ -605,8 +609,24 @@ jobs:
           LATEST_EOF
           )
           LATEST_NOTES="${LATEST_NOTES//__VERSION__/$VERSION}"
+          # Move the floating tag to the exact commit that produced this build.
+          # `gh release edit --target` does not relocate an existing tag ref, so
+          # update the ref through the API instead (force is safe for this alias).
+          move_latest_tag() {
+            gh api "repos/${{ github.repository }}/git/refs/tags/$LATEST_TAG" \
+              --method PATCH \
+              -f sha="$GITHUB_SHA" \
+              -F force=true >/dev/null 2>&1 \
+              || gh api "repos/${{ github.repository }}/git/refs/tags" \
+                --method POST \
+                -f ref="refs/tags/$LATEST_TAG" \
+                -f sha="$GITHUB_SHA" >/dev/null
+          }
+
           # Update the latest release in place when it already exists, so the
           # auto-update feed never disappears if gh release create errors out.
+          # This is the only release marked Latest; versioned alpha releases stay
+          # prereleases so the GitHub badge always points to the installable feed.
           if gh release view "$LATEST_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             for asset in $(gh release view "$LATEST_TAG" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' 2>/dev/null); do
               gh release delete-asset "$LATEST_TAG" "$asset" --yes --repo "${{ github.repository }}" 2>/dev/null || true
@@ -617,23 +637,25 @@ jobs:
               "$ARTIFACTS"/SHA256SUMS.* \
               "$ARTIFACTS"/*.yml \
               --repo "${{ github.repository }}"
+            move_latest_tag
             gh release edit "$LATEST_TAG" \
               --repo "${{ github.repository }}" \
-              --target "$GITHUB_SHA" \
               --title "DeepSeek Harness ${VERSION} (Linux x64 · latest)" \
               --notes "$LATEST_NOTES" \
-              --prerelease
+              --prerelease=false \
+              --latest
           else
+            move_latest_tag
             gh release create "$LATEST_TAG" \
               "$ARTIFACTS"/*.AppImage \
               "$ARTIFACTS"/*.deb \
               "$ARTIFACTS"/SHA256SUMS.* \
               "$ARTIFACTS"/*.yml \
               --repo "${{ github.repository }}" \
-              --target "$GITHUB_SHA" \
+              --verify-tag \
               --title "DeepSeek Harness ${VERSION} (Linux x64 · latest)" \
               --notes "$LATEST_NOTES" \
-              --prerelease
+              --latest
           fi
 
       - name: 刷新 linux-latest-official 自动更新源（官方构建版）
