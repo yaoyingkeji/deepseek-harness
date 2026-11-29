@@ -1,5 +1,5 @@
 # 构建 DeepSeek Harness 桌面版 Linux x64 包（AppImage + deb）并发布 GitHub Release。
-# 仅构建并发布 linux-custom-titlebar（定制优化版）的 Linux x64 包。
+# 仅构建并发布 linux-custom-titlebar（Linux桌面版）的 Linux x64 包。
 # 文件名含分支标识以区分，发布说明中英双语。
 name: Linux x64 打包与发布 (AppImage + deb)
 
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       branch:
-        description: '构建分支：仅支持 linux-custom-titlebar（定制优化版）。留空则使用当前触发分支。'
+        description: '构建分支：仅支持 linux-custom-titlebar（Linux桌面版）。留空则使用当前触发分支。'
         type: string
         default: ''
         required: false
@@ -61,7 +61,7 @@ jobs:
             exit 1
           fi
           echo "slug=custom" >> "$GITHUB_OUTPUT"
-          echo "name_suffix=定制优化版" >> "$GITHUB_OUTPUT"
+          echo "name_suffix=Linux桌面版" >> "$GITHUB_OUTPUT"
 
       - name: 配置缓存目录
         run: |
@@ -228,7 +228,7 @@ jobs:
           ### 构建信息
 
           - 版本号：__VERSION__
-          - 分支：`linux-custom-titlebar`（定制优化版）
+          - 分支：`linux-custom-titlebar`（Linux桌面版）
           - 构建触发：代码推送自动构建并发布
           - 构建环境：GitHub Actions · ubuntu-24.04
 
@@ -398,7 +398,7 @@ jobs:
 
           ### 自动更新源
 
-          此 Release 是 DeepSeek Harness Linux x64 **定制优化版** 的自动更新源。每次云端构建成功后，GitHub Actions 自动刷新此 Release 至最新版本。应用内「检查更新」即读取此页面的制品元数据判断是否有新版本。
+          此 Release 是 DeepSeek Harness Linux x64 **Linux桌面版** 的自动更新源。每次云端构建成功后，GitHub Actions 自动刷新此 Release 至最新版本。应用内「检查更新」即读取此页面的制品元数据判断是否有新版本。
 
           > 此 Release 每次构建都会重新创建并刷新发布时间，GitHub 会将其标记为 Latest。版本化独立 Release 保持 Pre-release，避免争抢 Latest 标记。Releases 列表顺序由 GitHub 决定，不保证此 Release 显示在最前。
 

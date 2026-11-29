@@ -14,7 +14,7 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 | 分支 | 用途 | 构建产物 |
 |------|------|----------|
-| **[`linux-custom-titlebar`](https://github.com/yaoyingkeji/deepseek-harness/tree/linux-custom-titlebar)**（默认） | 定制优化版：自定义标题栏、系统托盘、桌面通知、自动更新 | `v*-linux-x64-custom` |
+| **[`linux-custom-titlebar`](https://github.com/yaoyingkeji/deepseek-harness/tree/linux-custom-titlebar)**（默认） | Linux桌面版：自定义标题栏、系统托盘、桌面通知、自动更新 | `v*-linux-x64-custom` |
 | **[`master`](https://github.com/yaoyingkeji/deepseek-harness/tree/master)** | 纯上游镜像，不含任何 Linux 分支改动 | — |
 
 ### 检查更新
@@ -28,7 +28,7 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 > 本表在每次云端构建发布后由 GitHub Actions 自动刷新，无需手工维护。查看 [Actions 面板](https://github.com/yaoyingkeji/deepseek-harness/actions/workflows/384236203)。
 
-### `linux-custom-titlebar` — 定制优化版
+### `linux-custom-titlebar` — Linux桌面版
 
 基于上游 `v0.2.3-alpha.3`（提交 `841f76d3`）针对 Linux 桌面端优化：
 
