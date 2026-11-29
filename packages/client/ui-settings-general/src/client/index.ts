@@ -43,7 +43,7 @@ import { compareGroupOrder } from './group-order.ts'
 import { createSettingsShellStore } from './shell-store.ts'
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { DesktopUpdateBadge } from './DesktopUpdateIndicator.tsx'
-import type { DesktopUpdateBridge, DesktopCloseBehaviorBridge, DesktopNotificationsBridge } from '../types.ts'
+import type { DesktopUpdateBridge, DesktopUpdateChannel, DesktopCloseBehaviorBridge, DesktopNotificationsBridge } from '../types.ts'
 import { DesktopChannelSource, type DesktopChannelSnapshot } from './desktop-channel-source.ts'
 import { DesktopChannelRow, DesktopChannelToast } from './DesktopChannelRow.tsx'
 import { DesktopUpdateSource } from './desktop-update-source.ts'
@@ -149,7 +149,7 @@ export function apply(ctx: ClientContext): void {
     ctx.effect(() => () => { desktopChannel.dispose() }, 'ui-settings-general: desktop channel')
     ctx.slots.inject('settings.general.group.updates.item', () => ctx.slots.register({
       name: 'settings.general.group.updates.item', id: 'desktop-update-channel', order: 100, locale: NS,
-      inject: () => ({ hooks: { channel: desktopChannel.store }, select: (value: 'nightly' | 'stable') => desktopChannel.select(value) }),
+      inject: () => ({ hooks: { channel: desktopChannel.store }, select: (value: DesktopUpdateChannel) => desktopChannel.select(value) }),
     }, DesktopChannelRow))
     ctx.slots.inject('shell.overlay', () => ctx.slots.register({
       name: 'shell.overlay', id: 'desktop-channel-toast', locale: NS,
@@ -159,16 +159,16 @@ export function apply(ctx: ClientContext): void {
   }
 
   // The close-button behavior lives in the Electron shell settings; Web builds hide the row.
-  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
-    name: 'settings.general.item', id: 'close-behavior', order: 110, locale: NS,
+  ctx.slots.inject('settings.general.group.interaction.item', () => ctx.slots.register({
+    name: 'settings.general.group.interaction.item', id: 'close-behavior', order: 110, locale: NS,
     inject: (): CloseWindowBehaviorRowInjected => ({
       ...(carrier?.protocolVersion === 1 && carrier.closeBehavior !== undefined
         ? { bridge: carrier.closeBehavior } : {}),
     }),
   }, CloseWindowBehaviorRow))
   // Desktop notification category switches; Web builds hide the row.
-  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
-    name: 'settings.general.item', id: 'desktop-notifications', order: 120, locale: NS,
+  ctx.slots.inject('settings.general.group.notifications.item', () => ctx.slots.register({
+    name: 'settings.general.group.notifications.item', id: 'desktop-notifications', order: 120, locale: NS,
     inject: (): DesktopNotificationsRowInjected => ({
       ...(carrier?.protocolVersion === 1 && carrier.notifications !== undefined
         ? { bridge: carrier.notifications } : {}),

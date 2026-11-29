@@ -902,6 +902,7 @@ async function main(): Promise<void> {
     updateChannel,
     undefined,
     () => ({ configVersion, unlocked: channelState?.unlocked ?? false, bundledDshVersion: readBundledDshVersion() }),
+    process.platform === 'linux',
   )
 
   if (initialChannel.kind === 'error') updates.suspendConfiguration(initialChannel.error.path)

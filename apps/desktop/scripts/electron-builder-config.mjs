@@ -42,20 +42,24 @@ import {
 /** Environment variable overriding the Linux auto-update feed base URL. */
 export const DESKTOP_LINUX_UPDATE_ENV = 'DSH_DESKTOP_LINUX_UPDATE_URL'
 
+/** Environment variable opting a build out of the upstream macOS/Windows mandatory policy. */
+export const DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV = 'DSH_DESKTOP_MANDATORY_UPDATE_POLICY'
+
 /** Environment variable overriding the release notes embedded in Linux update metadata. */
 export const DESKTOP_LINUX_RELEASE_NOTES_ENV = 'DSH_DESKTOP_LINUX_RELEASE_NOTES'
 
 /** Default release notes embedded in the Linux update feed metadata. */
 export const LINUX_UPDATE_RELEASE_NOTES = `linux-custom-titlebar 分支更新
 
-基于官方进行分支优化修改，适配 Deepin v25 系统并测试通过，其它系统需自行测试。
+基于上游 v0.2.3-alpha.3（841f76d3）进行分支优化修改；Deepin v25 回归验证待重新构建，其它系统需自行测试。Linux 打包层已关闭仅支持 macOS/Windows 的上游强制更新策略。
 
 - 自定义标题栏：「应用 / 编辑」菜单内嵌标题栏，节约屏幕高度
 - 去除原生菜单栏，移除多余的 Toggle Developer Tools 调试项
 - 系统托盘：窗口关闭后驻留后台，托盘图标可「显示窗口 / 退出」；收到通知时图标闪烁（可开关）
 - 关闭行为可配置：点击 X 后「隐藏到托盘（默认）/ 退出应用」
 - 桌面通知（10 类）：审核请求、模型提问、后台任务、子代理结束、凭证需要、远程接入、新会话、插件操作、定时提醒、Goal 状态；每类独立开关，含「聚焦时不弹出」「非当前会话不弹出」「托盘闪烁」全局开关
-- 自动更新：AppImage 自动下载安装`
+- 自动更新：AppImage 自动下载安装；branch 源只检查本源，nightly/stable 仅 Linux 回退上游
+- Office：官方 @deepseek-ai/libreoffice-kit@0.2.4（linux-x64-glibc），缺失原生引擎时报错，不回退 WASM`
 
 /**
  * Resolve the Linux auto-update feed: the fork's stable GitHub release
@@ -102,10 +106,20 @@ export function createElectronBuilderConfig(
   if (env.DSH_DESKTOP_MACOS_SKIP_NOTARIZATION !== undefined && !['0', '1'].includes(env.DSH_DESKTOP_MACOS_SKIP_NOTARIZATION)) {
     throw new Error('desktop package: DSH_DESKTOP_MACOS_SKIP_NOTARIZATION must be 0 or 1')
   }
+  if (env[DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV] !== undefined
+    && !['0', '1'].includes(env[DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV])) {
+    throw new Error(`desktop package: ${DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV} must be 0 or 1`)
+  }
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
-  const policy = packagesMacOS && unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
+  // Upstream's mandatory policy supports only macOS and Windows. Linux builds opt out
+  // at packaging time by default; set DSH_DESKTOP_MANDATORY_UPDATE_POLICY=1 only for
+  // explicit debugging. Upstream macOS/Windows behavior is unchanged.
+  const policyDisabled = env[DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV] === '0'
+    || (resolvedPlatform === 'linux' && env[DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV] !== '1')
+    || (packagesMacOS && unsigned)
+  const policy = policyDisabled ? undefined : resolveDesktopPolicyEnvironment(env)
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
@@ -117,6 +131,10 @@ export function createElectronBuilderConfig(
   const receiverBase = `lib/native/${resolvedPlatform}-${resolvedArch}/frame-forwarding`
   const unpack = [`${receiverBase}.json`, '**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,
+    // Upstream's generic template omits the glibc ABI suffix used by the official Linux kit.
+    ...(resolvedPlatform === 'linux'
+      ? ['**/node_modules/@deepseek-ai/libreoffice-kit-linux-*-glibc/**/*']
+      : []),
     // LaunchServices opens the Computer Use helper as an application, so every file of its bundles stays on disk.
     // Both architectures ship: they form one notarized payload whose manifest staging verifies as a whole.
     '**/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*']

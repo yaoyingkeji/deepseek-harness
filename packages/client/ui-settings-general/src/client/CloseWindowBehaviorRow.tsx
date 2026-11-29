@@ -15,7 +15,7 @@ export interface CloseWindowBehaviorRowInjected {
  * @returns the General Settings row, or nothing when the Desktop carrier is absent.
  */
 export function CloseWindowBehaviorRow({ bridge, t }:
-  PropsRuntime<'settings.general.item'> & PropsLocale<'settings'> & InjectFace<CloseWindowBehaviorRowInjected>) {
+  PropsRuntime<'settings.general.group.interaction.item'> & PropsLocale<'settings'> & InjectFace<CloseWindowBehaviorRowInjected>) {
   const [behavior, setBehavior] = useState<DesktopCloseBehavior>('hide')
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)

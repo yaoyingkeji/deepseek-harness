@@ -743,8 +743,6 @@
       "@deepseek-ai/dsh-workspace": ["./packages/workspace/workspace/src"],
       "@deepseek-ai/dsh-workspace-changes": ["./packages/deliverables/workspace-changes/src"],
       "@deepseek-ai/dsh-client-connection/remote-events": ["./packages/client/connection/src/remote-connection-request.ts"],
-      "@deepseek-ai/dsh-web-search-exa": ["./packages/web/web-search-exa/src"],
-      "@deepseek-ai/dsh-web-search-perplexity": ["./packages/web/web-search-perplexity/src"],
       // END generated package aliases
     }
   }

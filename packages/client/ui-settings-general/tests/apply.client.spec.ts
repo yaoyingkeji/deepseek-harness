@@ -115,8 +115,10 @@ describe('ui-settings-general apply', () => {
     expect(c.ctx.slots.spec('settings.general.group')).toEqual({ kind: 'list', scope: 'root' })
     expect(c.ctx.slots.entries('settings.general.group.display.item').filter(row => row.locale === NS).map(row => row.options.id)).toEqual(['developer-tools'])
     const updatesRows = c.ctx.slots.entries('settings.general.group.updates.item').filter(row => row.locale === NS)
-    expect(updatesRows.map(row => row.options.id)).toEqual(['current-version', 'close-behavior', 'desktop-notifications'])
+    expect(updatesRows.map(row => row.options.id)).toEqual(['current-version'])
     expect(updatesRows[0]!.inject!().unlock).toBeDefined()
+    expect(c.ctx.slots.entries('settings.general.group.interaction.item').filter(row => row.locale === NS).map(row => row.options.id)).toEqual(['close-behavior'])
+    expect(c.ctx.slots.entries('settings.general.group.notifications.item').filter(row => row.locale === NS).map(row => row.options.id)).toEqual(['desktop-notifications'])
     expect(c.ctx.slots.entries('settings.onboarding').filter(row => row.locale === NS)).toEqual([])
     const developer = developerToolsRowOf(c)
     expect(developer.hooks.developerTools).toBe(c.ctx.configForms.developerTools.enabled)
@@ -402,7 +404,7 @@ describe('ui-settings-general apply', () => {
     await c.flush()
     for (const [name] of SEATS) expect(ownEntries(c, name)).toHaveLength(0)
     expect(c.ctx.slots.entries('settings.general.group')).toEqual([])
-    for (const name of ['settings.general.item', 'settings.general.group', 'settings.general.group.display.item', 'settings.general.group.updates.item'] as const) {
+    for (const name of ['settings.general.item', 'settings.general.group', 'settings.general.group.display.item', 'settings.general.group.updates.item', 'settings.general.group.interaction.item', 'settings.general.group.notifications.item'] as const) {
       expect(c.ctx.slots.spec(name)).toBeUndefined()
     }
   })

@@ -40,7 +40,7 @@ const TRAY_FLASH_KEY = 'trayFlash' as const
  * @returns the General Settings row, or nothing when the Desktop carrier is absent.
  */
 export function DesktopNotificationsRow({ bridge, t }:
-  PropsRuntime<'settings.general.item'> & PropsLocale<'settings'> & InjectFace<DesktopNotificationsRowInjected>) {
+  PropsRuntime<'settings.general.group.notifications.item'> & PropsLocale<'settings'> & InjectFace<DesktopNotificationsRowInjected>) {
   const [settings, setSettings] = useState<DesktopNotificationSettings>(DESKTOP_NOTIFICATION_DEFAULTS)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)

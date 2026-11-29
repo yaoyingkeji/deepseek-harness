@@ -19,6 +19,10 @@ mkdir -p "$TMPDIR"
 
 export DSH_DESKTOP_APP_ID="${DSH_DESKTOP_APP_ID:-com.deepseek.dsh}"
 export DSH_DESKTOP_AUTO_UPDATE_ENV="${DSH_DESKTOP_AUTO_UPDATE_ENV:-production}"
+# Upstream mandatory policy supports desktop-mac/desktop-win only. Linux opts out
+# at packaging time (0 = disabled, 1 = upstream default). Keep the production
+# origin below only for explicit debugging with policy injection enabled.
+export DSH_DESKTOP_MANDATORY_UPDATE_POLICY="${DSH_DESKTOP_MANDATORY_UPDATE_POLICY:-0}"
 export DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN="${DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN:-https://download.deepseek.com}"
 export DSH_DESKTOP_TARGET_PLATFORM=linux
 export DSH_DESKTOP_TARGET_ARCH=x64

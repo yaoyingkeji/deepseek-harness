@@ -125,7 +125,14 @@ export function validateDesktopPackageEnvironment(environment, target, options =
   resolveDesktopTargetBuildPaths(environment, target.platform, target.arch)
   resolveDesktopAppId(environment)
   resolveNpmRegistry(environment)
-  if (target.platform !== 'darwin' || !options.unsigned) resolveDesktopPolicyEnvironment(environment)
+  if (environment.DSH_DESKTOP_MANDATORY_UPDATE_POLICY !== undefined
+    && !['0', '1'].includes(environment.DSH_DESKTOP_MANDATORY_UPDATE_POLICY)) {
+    throw new Error('desktop package: DSH_DESKTOP_MANDATORY_UPDATE_POLICY must be 0 or 1')
+  }
+  // Linux builds opt out of upstream's macOS/Windows-only mandatory policy by default.
+  const policyDisabled = environment.DSH_DESKTOP_MANDATORY_UPDATE_POLICY === '0'
+    || (target.platform === 'linux' && environment.DSH_DESKTOP_MANDATORY_UPDATE_POLICY !== '1')
+  if (!policyDisabled && (target.platform !== 'darwin' || !options.unsigned)) resolveDesktopPolicyEnvironment(environment)
   if (target.platform === 'darwin') resolveMacOSPackageSettings(environment)
   else resolveWindowsPackageSettings(environment)
   if (options.unsigned) return
