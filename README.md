@@ -23,8 +23,8 @@ Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://de
 |------|------|
 | **上游最新版本** | `v0.2.3-alpha.3`（`dsh-v0.2.3-alpha.3`） |
 | **上游同步** | ✅ 已同步，0 commits behind |
-| **Linux桌面版发行包**（`linux-custom-titlebar`） | ✅ `v0.2.3-alpha.3.20261129.524-linux-x64-custom` |
-| **自动更新源** | ✅ `linux-latest` → `v0.2.3-alpha.3.20261129.524-linux-x64-custom` |
+| **Linux桌面版发行包**（`linux-custom-titlebar`） | ✅ `v0.2.3-alpha.3.20261129.525-linux-x64-custom` |
+| **自动更新源** | ✅ `linux-latest` → `v0.2.3-alpha.3.20261129.525-linux-x64-custom` |
 
 > 本表在每次云端构建发布后由 GitHub Actions 自动刷新，无需手工维护。查看 [Actions 面板](https://github.com/yaoyingkeji/deepseek-harness/actions/workflows/384236203)。
 
