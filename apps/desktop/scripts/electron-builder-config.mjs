@@ -161,10 +161,10 @@ export function createElectronBuilderConfig(
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
   const productVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
-  // electron-builder sanitizes Debian versions with `version.replace(/-/g, "~")`.
-  // Use the same value in the deb artifact name so the filename version matches
-  // the control file's Version field (e.g. 0.2.3~alpha.3.20261129.524).
-  const debVersion = buildVersion.replace(/-/g, '~')
+  // Debian allows only `.` (not `-` without a revision) in a native version.
+  // GitHub Releases also rewrites `~` to `.` in asset names, so use `.` here to
+  // keep the published filename, update feed URL and SHA256SUMS consistent.
+  const debVersion = buildVersion.replace(/-/g, '.')
   const update = unsigned ? undefined : resolvedPlatform === 'linux'
     ? resolveDesktopLinuxUpdateConfig(env, productVersion)
     : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
