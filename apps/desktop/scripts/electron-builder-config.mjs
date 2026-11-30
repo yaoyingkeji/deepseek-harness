@@ -195,11 +195,12 @@ export function createElectronBuilderConfig(
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
     // The shared template keeps upstream's official naming for macOS/Windows.
     artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
-    // Linux packages follow native conventions: AppImage uses `x86_64`, Debian uses
-    // `_<version>_amd64`. electron-builder expands `${arch}` per target (x86_64/amd64),
-    // and target-specific patterns take precedence over the shared template above.
+    // Linux AppImage follows the official release naming
+    // (`deepseek-harness-<version>-linux-x64.AppImage`). electron-builder expands
+    // `${arch}` to `x86_64` for AppImage, so use the target's `x64`/`arm64` name
+    // instead. Debian keeps its native `_<version>_amd64.deb` convention.
     appImage: {
-      artifactName: `deepseek-harness-\${version}-\${arch}${output.suffix}.\${ext}`,
+      artifactName: `deepseek-harness-\${version}-linux-${resolvedArch}${output.suffix}.\${ext}`,
     },
     deb: {
       // `debVersion` is embedded at config load time; `${arch}` and `${ext}` remain
