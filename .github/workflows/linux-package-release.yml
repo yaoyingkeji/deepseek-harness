@@ -138,10 +138,8 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
           DEB_VERSION="${VERSION//-/.}"
-          SLUG="${{ steps.branch.outputs.slug }}"
-          SUFFIX_CN="${{ steps.branch.outputs.name_suffix }}"
           ARTIFACTS="apps/desktop/.desktop-build/targets/linux-x64/artifacts"
-          TAG="v${VERSION}-linux-x64-${SLUG}"
+          TAG="dsh-v${VERSION}-Linux"
 
           NOTES=$(cat <<'NOTES_EOF'
           ## 中文
@@ -341,7 +339,7 @@ jobs:
             "$ARTIFACTS"/*.yml \
             --repo "${{ github.repository }}" \
             --target "$GITHUB_SHA" \
-            --title "DeepSeek Harness ${VERSION} (Linux x64 · ${SUFFIX_CN})" \
+            --title "$TAG" \
             --notes "$NOTES" \
             --prerelease
 
@@ -411,7 +409,7 @@ jobs:
           | 构建环境 | GitHub Actions · ubuntu-24.04 |
           | 更新方式 | 应用内「通用设置 → 检查更新」，AppImage 自动下载安装 |
 
-          版本化独立构建见：[`v__VERSION__-linux-x64-custom`](https://github.com/yaoyingkeji/deepseek-harness/releases/tag/v__VERSION__-linux-x64-custom)
+          版本化独立构建见：[`dsh-v__VERSION__-Linux`](https://github.com/yaoyingkeji/deepseek-harness/releases/tag/dsh-v__VERSION__-Linux)
 
           仓库浏览与下载：[Releases 页面](https://github.com/yaoyingkeji/deepseek-harness/releases)
 
@@ -472,7 +470,7 @@ jobs:
           | Runner | GitHub Actions · ubuntu-24.04 |
           | Update Method | In-app "General Settings → Check for Updates"; AppImage auto-downloads and installs |
 
-          Versioned build: [`v__VERSION__-linux-x64-custom`](https://github.com/yaoyingkeji/deepseek-harness/releases/tag/v__VERSION__-linux-x64-custom)
+          Versioned build: [`dsh-v__VERSION__-Linux`](https://github.com/yaoyingkeji/deepseek-harness/releases/tag/dsh-v__VERSION__-Linux)
 
           Browse & download: [Releases page](https://github.com/yaoyingkeji/deepseek-harness/releases)
 
@@ -499,7 +497,7 @@ jobs:
             "$ARTIFACTS"/*.yml \
             --repo "${{ github.repository }}" \
             --target "$GITHUB_SHA" \
-            --title "DeepSeek Harness ${VERSION} (Linux x64 · latest)" \
+            --title "dsh-v${VERSION}-Linux (latest)" \
             --notes "$LATEST_NOTES" \
             --latest
 

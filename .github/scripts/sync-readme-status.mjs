@@ -20,7 +20,7 @@ if (branch === undefined || version === undefined || slug === undefined) {
 
 /**
  * Read the newest published tag matching a prefix from GitHub releases.
- * @param {string} prefix Tag prefix such as `v0.2.2-alpha.2-linux-x64-`.
+ * @param {string} prefix Tag prefix such as `dsh-v0.2.2-alpha.2-Linux`.
  * @returns {string | undefined} Newest matching tag, or undefined when absent.
  */
 function newestTag(prefix) {
@@ -62,7 +62,7 @@ function upstreamTag() {
   }
 }
 
-const customTag = newestTag(`v${version}-linux-x64-custom`)
+const customTag = newestTag(`dsh-v${version}-Linux`)
 const upstream = upstreamTag()
 
 /** Replace one status row by its leading label. */
@@ -77,7 +77,7 @@ function replaceRow(content, label, value) {
 /** Build the custom release-package row from the tag that actually exists. */
 function packageRow(language) {
   return customTag === undefined
-    ? (language === 'zh' ? `⏳ 未发布（\`v${version}-linux-x64-custom\` 构建中）` : `⏳ Not published (\`v${version}-linux-x64-custom\` building)`)
+    ? (language === 'zh' ? `⏳ 未发布（\`dsh-v${version}-Linux\` 构建中）` : `⏳ Not published (\`dsh-v${version}-Linux\` building)`)
     : (language === 'zh' ? `✅ \`${customTag}\`` : `✅ \`${customTag}\``)
 }
 

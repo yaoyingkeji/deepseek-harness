@@ -63,7 +63,7 @@ env:
   # 这些分支即使上游未来出现同名分支也绝不动
   PROTECTED_BRANCHES: linux-custom-titlebar,linux-package-official,fix/linux-sharp-sigsegv-v2
   # fork 自有标签模式，绝不覆盖或删除
-  PROTECTED_TAG_PATTERNS: linux-*,v*-linux-x64*,untagged-*
+  PROTECTED_TAG_PATTERNS: linux-*,v*-linux-x64*,dsh-v*-Linux,untagged-*
   BACKUP_PREFIX: mirror-backup
   MAX_ASSET_BYTES: '2147483648'
 

@@ -92,7 +92,7 @@ PROTECTED_TAG_PATTERNS = [
     p.strip()
     for p in (
         os.environ.get("PROTECTED_TAG_PATTERNS")
-        or "linux-*,v*-linux-x64*,untagged-*"
+        or "linux-*,v*-linux-x64*,dsh-v*-Linux,untagged-*"
     ).split(",")
     if p.strip()
 ]

@@ -14,7 +14,7 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 | 分支 | 用途 | 构建产物 |
 |------|------|----------|
-| **[`linux-custom-titlebar`](https://github.com/yaoyingkeji/deepseek-harness/tree/linux-custom-titlebar)**（默认） | Linux桌面版：自定义标题栏、系统托盘、桌面通知、自动更新 | `v*-linux-x64-custom` |
+| **[`linux-custom-titlebar`](https://github.com/yaoyingkeji/deepseek-harness/tree/linux-custom-titlebar)**（默认） | Linux桌面版：自定义标题栏、系统托盘、桌面通知、自动更新 | `dsh-v*-Linux` |
 | **[`master`](https://github.com/yaoyingkeji/deepseek-harness/tree/master)** | 纯上游镜像，不含任何 Linux 分支改动 | — |
 
 ### 检查更新
@@ -42,7 +42,7 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 #### 下载安装
 
-前往 [Releases 页面](https://github.com/yaoyingkeji/deepseek-harness/releases)，查找 `v*-linux-x64-custom` 标签：
+前往 [Releases 页面](https://github.com/yaoyingkeji/deepseek-harness/releases)，查找 `dsh-v*-Linux` 标签：
 
 ```bash
 # AppImage
