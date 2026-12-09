@@ -12,7 +12,7 @@ import { ApprovalCard } from './ApprovalCard.tsx'
 import { ApprovalPanel } from './ApprovalPanel.tsx'
 import { PendingApproval } from './contract/slots.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
-
+import { desktopNotify, desktopNotifyDismiss } from '@deepseek-ai/dsh-client-ui-primitives/client'
 export type {
   ApprovalCardInput,
   ApprovalComposerProps,
@@ -68,6 +68,9 @@ async function answerApproval(
   } finally {
     remove()
     completed.resolve()
+    // The user has resolved the approval: tell the desktop shell to stop the
+    // tray flash so the icon does not keep pulsing after the decision.
+    desktopNotifyDismiss(sessionId)
   }
 }
 /* jscpd:ignore-end */
@@ -105,6 +108,8 @@ export function apply(ctx: ClientContext): void {
     }),
   }, ApprovalPanel))
   ctx.remote.$on('approval/request', function (request, next) {
+    // Background approvals need a desktop notification; the panel covers focused use.
+    desktopNotify('approval', '需要审核权限', `${request.toolName} 需要您授权`, 'Approval required', `${request.toolName} requires your approval`, ctx.sessions.scopeOf(this))
     return answerApproval(ctx, this, request, next, registerPendingInteraction)
   })
 }

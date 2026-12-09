@@ -12,7 +12,7 @@ import {
 } from '../src/updates/electron-updater/provider.ts'
 
 describe('desktop feed metadata headers', () => {
-  it('formats all non-secret source headers for macOS and Windows', () => {
+  it('formats all non-secret source headers for macOS, Windows and Linux', () => {
     expect(buildDesktopFeedHeaders({
       configVersion: '1',
       channel: 'stable',
@@ -50,10 +50,31 @@ describe('desktop feed metadata headers', () => {
       'x-client-arch': 'x64',
       'x-client-device-id': 'aaaaaaaa-bbbb-5ccc-8ddd-eeeeeeeeeeee',
     })
+
+    expect(buildDesktopFeedHeaders({
+      configVersion: '1',
+      channel: 'branch',
+      channelSource: 'default',
+      clientVersion: '0.2.3-alpha.3',
+      bundledDshVersion: '0.2.3-alpha.3',
+      platform: 'linux',
+      arch: 'x64',
+    }, 'aaaaaaaa-bbbb-5ccc-8ddd-eeeeeeeeeeee')).toEqual({
+      'x-dsh-config-version': '1',
+      'x-client-update-channel': 'branch',
+      'x-client-channel-source': 'default',
+      'x-client-version': '0.2.3-alpha.3',
+      'x-client-bundled-dsh-version': '0.2.3-alpha.3',
+      'x-client-platform': 'desktop-linux',
+      'x-client-arch': 'x64',
+      'x-client-device-id': 'aaaaaaaa-bbbb-5ccc-8ddd-eeeeeeeeeeee',
+    })
   })
 
-  it('rejects unsupported platforms and architectures instead of guessing wire names', () => {
-    expect(() => resolveDesktopFeedPlatform('linux')).toThrow(/unsupported feed platform linux/u)
+  it('maps supported platforms and rejects unsupported architectures instead of guessing wire names', () => {
+    expect(resolveDesktopFeedPlatform('darwin')).toBe('desktop-mac')
+    expect(resolveDesktopFeedPlatform('win32')).toBe('desktop-win')
+    expect(resolveDesktopFeedPlatform('linux')).toBe('desktop-linux')
     expect(() => resolveDesktopFeedArch('ia32')).toThrow(/unsupported feed architecture ia32/u)
   })
 

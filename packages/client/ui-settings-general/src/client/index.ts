@@ -13,6 +13,13 @@ import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 // Type-only: pulls the ctx.remote merge and its fixed Host facts.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type {} from '@deepseek-ai/dsh-api-session-controller/remote-events'
+// Type-only: pulls the ctx.sessions service merge (current-session tracking).
+import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-subagent'
+import type {} from '@deepseek-ai/dsh-goal'
+// Type-only: pulls the connection/remote-requested Cordis event declaration.
+import type {} from '@deepseek-ai/dsh-client-connection/src/remote-connection-request.ts'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 // Type-only: pulls the ctx.modules merge.
 import type {} from '@deepseek-ai/dsh-client-modules/client'
@@ -36,7 +43,7 @@ import { compareGroupOrder } from './group-order.ts'
 import { createSettingsShellStore } from './shell-store.ts'
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { DesktopUpdateBadge } from './DesktopUpdateIndicator.tsx'
-import type { DesktopUpdateBridge } from '../types.ts'
+import type { DesktopUpdateBridge, DesktopUpdateChannel, DesktopCloseBehaviorBridge, DesktopNotificationsBridge } from '../types.ts'
 import { DesktopChannelSource, type DesktopChannelSnapshot } from './desktop-channel-source.ts'
 import { DesktopChannelRow, DesktopChannelToast } from './DesktopChannelRow.tsx'
 import { DesktopUpdateSource } from './desktop-update-source.ts'
@@ -46,6 +53,8 @@ import { SettingsSectionView } from './SettingsSectionView.tsx'
 import { GeneralGroup, DisplayGroup, InteractionGroup, NotificationsGroup, DataGroup, UpdatesGroup } from './GeneralGroup.tsx'
 import { CurrentVersionRow, type CurrentVersionRowInjected } from './CurrentVersionRow.tsx'
 import { DeveloperToolsRow, type DeveloperToolsRowInjected } from './DeveloperToolsRow.tsx'
+import { CloseWindowBehaviorRow, type CloseWindowBehaviorRowInjected } from './CloseWindowBehaviorRow.tsx'
+import { DesktopNotificationsRow, type DesktopNotificationsRowInjected } from './DesktopNotificationsRow.tsx'
 import { SettingsDocumentAction } from './SettingsDocumentAction.tsx'
 import type { SettingsDocumentActionInjected } from './SettingsDocumentAction.tsx'
 import { SettingsDocumentStore } from './settings-document-store.ts'
@@ -60,6 +69,8 @@ export type {
 } from './GeneralSection.tsx'
 export type { SettingsDocumentActionInjected, SettingsDocumentActionProps } from './SettingsDocumentAction.tsx'
 export type { SettingsDocumentState } from './settings-document-store.ts'
+export type { CloseWindowBehaviorRowInjected } from './CloseWindowBehaviorRow.tsx'
+export type { DesktopNotificationsRowInjected } from './DesktopNotificationsRow.tsx'
 export { SettingsDocumentStore } from './settings-document-store.ts'
 export type { SettingsKey } from './locales.ts'
 
@@ -78,7 +89,7 @@ const NS = 'settings'
  * ui-settings' apply, whose activation order relative to this one is NOT
  * constrained; registrations depend on their slots through `slots.inject()`.
  */
-export const inject = ['slots', 'locale', 'connection', 'remote', 'remote.settings', 'configForms', 'shortcuts', 'modules', 'remoteAccess']
+export const inject = ['slots', 'locale', 'connection', 'remote', 'remote.settings', 'configForms', 'shortcuts', 'modules', 'remoteAccess', 'sessions']
 
 /**
  * Register the `settings` dictionaries, the chrome content, and the General
@@ -113,13 +124,22 @@ export function apply(ctx: ClientContext): void {
       const desktopChannel = channel
       return {
         hooks: { channel: desktopChannel?.store ?? inactiveChannel },
-        ...(desktopChannel === undefined ? {} : { unlock: () => desktopChannel.unlockNightly() }),
+        ...(desktopChannel === undefined ? {} : { unlock: () => desktopChannel.unlockNightly(false) }),
       }
     },
   }, CurrentVersionRow))
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-settings-general: dictionaries')
   const connection = ctx.get('connection') as ConnectionHandle
-  const carrier = (globalThis as typeof globalThis & { dshDesktop?: { protocolVersion: number; updates?: DesktopUpdateBridge } }).dshDesktop
+  const carrier = (globalThis as typeof globalThis & {
+    dshDesktop?: {
+      protocolVersion: number
+      updates?: DesktopUpdateBridge
+      closeBehavior?: DesktopCloseBehaviorBridge
+      notifications?: DesktopNotificationsBridge
+      setCurrentSession?: (sessionId: string | undefined) => Promise<void>
+      onNotifyAction?: (listener: (sessionId: string | undefined) => void) => () => void
+    }
+  }).dshDesktop
   const desktopUpdate = new DesktopUpdateSource(carrier?.protocolVersion === 1 ? carrier.updates : undefined)
   ctx.effect(() => () => { desktopUpdate.dispose() }, 'ui-settings-general: desktop update carrier')
   const channelBridge = carrier?.protocolVersion === 1 ? carrier.updates?.channels : undefined
@@ -129,7 +149,7 @@ export function apply(ctx: ClientContext): void {
     ctx.effect(() => () => { desktopChannel.dispose() }, 'ui-settings-general: desktop channel')
     ctx.slots.inject('settings.general.group.updates.item', () => ctx.slots.register({
       name: 'settings.general.group.updates.item', id: 'desktop-update-channel', order: 100, locale: NS,
-      inject: () => ({ hooks: { channel: desktopChannel.store }, select: (value: 'nightly' | 'stable' | 'develop') => desktopChannel.select(value) }),
+      inject: () => ({ hooks: { channel: desktopChannel.store }, select: (value: DesktopUpdateChannel) => desktopChannel.select(value) }),
     }, DesktopChannelRow))
     ctx.slots.inject('shell.overlay', () => ctx.slots.register({
       name: 'shell.overlay', id: 'desktop-channel-toast', locale: NS,
@@ -138,6 +158,22 @@ export function apply(ctx: ClientContext): void {
     }, DesktopChannelToast))
   }
 
+  // The close-button behavior lives in the Electron shell settings; Web builds hide the row.
+  ctx.slots.inject('settings.general.group.interaction.item', () => ctx.slots.register({
+    name: 'settings.general.group.interaction.item', id: 'close-behavior', order: 110, locale: NS,
+    inject: (): CloseWindowBehaviorRowInjected => ({
+      ...(carrier?.protocolVersion === 1 && carrier.closeBehavior !== undefined
+        ? { bridge: carrier.closeBehavior } : {}),
+    }),
+  }, CloseWindowBehaviorRow))
+  // Desktop notification category switches; Web builds hide the row.
+  ctx.slots.inject('settings.general.group.notifications.item', () => ctx.slots.register({
+    name: 'settings.general.group.notifications.item', id: 'desktop-notifications', order: 120, locale: NS,
+    inject: (): DesktopNotificationsRowInjected => ({
+      ...(carrier?.protocolVersion === 1 && carrier.notifications !== undefined
+        ? { bridge: carrier.notifications } : {}),
+    }),
+  }, DesktopNotificationsRow))
   ctx.slots.inject('sidebar.toggle.badge', () => ctx.slots.register({
     name: 'sidebar.toggle.badge', locale: NS,
     inject: () => ({ hooks: { desktopUpdate: desktopUpdate.store, connectionState: connection.state } }),

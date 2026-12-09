@@ -36,8 +36,12 @@ export function DesktopChannelRow({ useChannel, select, t }:
     </div>
     <Menu open={open} onClose={closeMenu} portal align="end"
       selectedId={channel ?? ''}
-      items={[{ id: 'stable', label: t('desktop.channel.stable') }, { id: 'develop', label: t('desktop.channel.develop') },
-        ...(state?.unlocked === true ? [{ id: 'nightly', label: t('desktop.channel.nightly') }] : [])]}
+      items={[
+        { id: 'stable', label: t('desktop.channel.stable') },
+        { id: 'develop', label: t('desktop.channel.develop') },
+        { id: 'branch', label: t('desktop.channel.branch') },
+        ...(state?.unlocked === true ? [{ id: 'nightly', label: t('desktop.channel.nightly') }] : []),
+      ]}
       onSelect={selectChannel}
       anchor={<button type="button" className={css.selector} disabled={busy || state === undefined}
         aria-busy={busy} aria-label={t('desktop.channel.title')} aria-haspopup="menu" aria-expanded={open}

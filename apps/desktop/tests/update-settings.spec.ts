@@ -6,16 +6,16 @@ import { readDesktopSettings } from '../src/settings.ts'
 import { DesktopUpdateSettings } from '../src/update-settings.ts'
 import { DesktopSettingsFile, DesktopSettingsFileError } from '../src/settings-file.ts'
 
-async function fixture(defaultChannel?: 'stable' | 'develop') {
+async function fixture(defaultChannel?: 'stable' | 'develop' | 'branch') {
   const root = await mkdtemp(join(tmpdir(), 'desktop-channel-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, 'desktop'))
   return new DesktopUpdateSettings(root, defaultChannel)
 }
 
-it('forces stable with config version 0 for missing settings without recreating the document', async () => {
-  const settings = await fixture()
-  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'stable', unlocked: false, configVersion: '0' })
+it('forces the branch feed with config version 0 for missing settings without recreating the document', async () => {
+  const settings = await fixture('branch')
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '0' })
   await expect(readFile(settings.path)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
@@ -32,25 +32,25 @@ it('uses the develop package default only while no channel is selected', async (
   expect(await settings.load()).toMatchObject({ channel: 'nightly', unlocked: true })
 })
 
-it('locks effective channel to stable until unlocked and keeps unlocked true when switching back to stable', async () => {
-  const settings = await fixture()
+it('locks the effective channel to the branch feed until unlocked and keeps unlocked true when switching back to stable', async () => {
+  const settings = await fixture('branch')
   await writeFile(settings.path, JSON.stringify({
     updates: { allowTestAuthPopupWindow: true, channel: 'nightly', channelUnlocked: true },
     other: 4,
   }))
-  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'stable', unlocked: false, configVersion: '0' })
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '0' })
   await writeFile(settings.path, JSON.stringify({
     version: '1',
     updates: { allowTestAuthPopupWindow: true, channel: 'nightly' },
     other: 4,
   }))
-  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'stable', unlocked: false, configVersion: '1' })
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '1' })
   await writeFile(settings.path, JSON.stringify({
     version: '1',
     updates: { allowTestAuthPopupWindow: true, channel: 'nightly', channelUnlocked: false },
     other: 4,
   }))
-  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'stable', unlocked: false, configVersion: '1' })
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '1' })
 
   await settings.save('nightly', true)
   expect(JSON.parse(await readFile(settings.path, 'utf8'))).toEqual({
@@ -124,7 +124,6 @@ it.each(['written', 'unknown', 'unchanged'] as const)('handles the %s write outc
   } finally { save.mockRestore(); read.mockRestore() }
 })
 
-
 it.each([false, true])('keeps develop selected without changing effective unlock eligibility: %s', async (unlocked) => {
   const settings = await fixture()
   await settings.save('develop', unlocked)
@@ -142,4 +141,17 @@ it('does not promote legacy unlock eligibility while saving a public channel', a
   await settings.save('develop', false)
   expect(await settings.load()).toMatchObject({ channel: 'develop', unlocked: false, configVersion: '1' })
   expect(JSON.parse(await readFile(settings.path, 'utf8'))).toMatchObject({ updates: { allowTestAuthPopupWindow: 'invalid' } })
+})
+
+it('unlocks channel settings without changing the saved channel or config generation', async () => {
+  const settings = await fixture()
+  await writeFile(settings.path, JSON.stringify({
+    version: '1', updates: { channel: 'nightly', allowTestAuthPopupWindow: true }, other: 4,
+  }))
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'branch', unlocked: false, configVersion: '1' })
+  await expect(settings.unlock()).resolves.toBeUndefined()
+  expect(JSON.parse(await readFile(settings.path, 'utf8'))).toEqual({
+    version: '1', updates: { channel: 'nightly', allowTestAuthPopupWindow: true, channelUnlocked: true }, other: 4,
+  })
+  expect(await settings.load()).toEqual({ kind: 'ready', channel: 'nightly', unlocked: true, configVersion: '1' })
 })

@@ -8,7 +8,9 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ClientRequest, RpcId as RpcIdType } from './rpc.ts'
 import { clientRequestSchema } from './rpc-schema.ts'
 import { bridge } from './http-bridge.ts'
-import { isRemoteAuthority, isTrustedApiRequest } from './api-request-trust.ts'
+import { isRemoteAuthority, isTrustedApiRequest, requestAuthority } from './api-request-trust.ts'
+import { isLoopbackHostname } from './loopback-hostname.ts'
+import type { RemoteConnectionRequest } from './remote-connection-request.ts'
 import { API_PATH } from './api-path.ts'
 import { Peer } from './peer.ts'
 import type { ConnectionAuthentication } from './authentication.ts'
@@ -89,9 +91,12 @@ export class HostConnectionService extends Service implements HostConnectionHand
       if (!this.isTrustedRequest(facts)) return { kind: 'deny', status: 403 }
       if (policy === 'anonymous') return { kind: 'allow' }
       const admission = this.authentication.authenticate(facts)
-      return 'rejection' in admission
-        ? { kind: 'deny', status: admission.rejection }
-        : { kind: 'allow', peer: admission.peer }
+      if ('rejection' in admission) return { kind: 'deny', status: admission.rejection }
+      // A WebSocket upgrade whose authority is not this machine's loopback is a
+      // remote caller asking to connect. The Host states that fact as its own
+      // event, so a consumer never infers "remote" from unrelated local activity.
+      if (request.transport === 'upgrade') this.publishRemoteRequest(facts, admission.peer)
+      return { kind: 'allow', peer: admission.peer }
     })
   }
 
@@ -133,6 +138,22 @@ export class HostConnectionService extends Service implements HostConnectionHand
   private isTrustedRequest(request: ConnectionTrustRequest): boolean {
     const carrier = this.owner.get('webServer')
     return isTrustedApiRequest(request, this.trustedHosts, carrier?.host, carrier?.protocol ?? 'http:')
+  }
+
+  /**
+   * Announce one admitted remote connection request.
+   * @param request - the admitted request's headers.
+   * @param peer - the Peer the admission produced.
+   */
+  private publishRemoteRequest(request: ConnectionTrustRequest, peer: PeerScope): void {
+    const authority = requestAuthority(request)
+    if (authority === undefined || isLoopbackHostname(authority)) return
+    const facts: RemoteConnectionRequest = {
+      authority,
+      peerId: peer.id,
+      interactions: peer.interactions,
+    }
+    this.owner.emit('connection/remote-requested', facts)
   }
 
   /**

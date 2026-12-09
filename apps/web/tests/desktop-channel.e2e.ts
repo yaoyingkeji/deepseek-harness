@@ -51,7 +51,7 @@ it('persists a Desktop channel from Settings and keeps external edits startup-on
       await versionRow.waitFor()
       await row.getByText('Stable', { exact: true }).waitFor()
       await row.getByRole('button', { name: 'Update channel', exact: true }).click()
-      expect(await page.getByRole('menuitem').allTextContents()).toEqual(['Stable', 'Development'])
+      expect(await page.getByRole('menuitem').allTextContents()).toEqual(['Stable', 'Development', 'Yaoying Feed'])
       await page.getByRole('menuitem', { name: 'Development', exact: true }).click()
       await row.getByText('Development', { exact: true }).waitFor()
       expect(JSON.parse(await readFile(settings.path, 'utf8'))).toMatchObject({
@@ -59,18 +59,18 @@ it('persists a Desktop channel from Settings and keeps external edits startup-on
         updates: { channel: 'develop', channelUnlocked: false },
       })
       for (let i = 0; i < 4; i++) await versionRow.click()
-      expect(await page.getByRole('dialog', { name: 'Switch to nightly updates?', exact: true }).count()).toBe(0)
+      expect(await page.getByRole('dialog', { name: 'Unlock update channel settings?', exact: true }).count()).toBe(0)
       await versionRow.click()
-      const unlockDialog = page.getByRole('dialog', { name: 'Switch to nightly updates?', exact: true })
+      const unlockDialog = page.getByRole('dialog', { name: 'Unlock update channel settings?', exact: true })
       await unlockDialog.waitFor()
-      await unlockDialog.getByRole('button', { name: 'Switch to nightly', exact: true }).click()
+      await unlockDialog.getByRole('button', { name: 'Unlock', exact: true }).click()
       await row.getByText('Nightly', { exact: true }).waitFor()
       expect(JSON.parse(await readFile(settings.path, 'utf8'))).toMatchObject({
         version: '1',
         updates: { channel: 'nightly', channelUnlocked: true },
       })
       await row.getByRole('button', { name: 'Update channel', exact: true }).click()
-      expect(await page.getByRole('menuitem').allTextContents()).toEqual(['Stable', 'Development', 'Nightly'])
+      expect(await page.getByRole('menuitem').allTextContents()).toEqual(['Stable', 'Development', 'Yaoying Feed', 'Nightly'])
       await page.getByRole('menuitem', { name: 'Stable', exact: true }).click()
       await row.getByText('Stable', { exact: true }).waitFor()
       await page.getByText('Update channel changed', { exact: true }).waitFor()

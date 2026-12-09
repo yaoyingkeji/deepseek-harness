@@ -16,6 +16,114 @@ import { discardDesktopUpdate } from './updates/electron-updater/discard.ts'
 
 const { autoUpdater } = electronUpdater
 
+/** Network error patterns from electron-updater / Node fetch failures. */
+const NETWORK_ERROR = /\b(?:ERR_CONNECTION_CLOSED|ERR_CONNECTION_RESET|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|ECONNRESET|EAI_AGAIN|fetch failed|network error|timed out|timeout)\b/iu
+
+function isNetworkError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return NETWORK_ERROR.test(message)
+}
+
+/** Upstream repo for fallback version checks when the branch feed has no newer build. */
+export const UPSTREAM_REPO = 'deepseek-ai/deepseek-harness'
+const FALLBACK_HTTP_TIMEOUT_MS = 15_000
+const UPSTREAM_CACHE_TTL_MS = 30 * 60_000
+
+/**
+ * Whether the packaged application has an update source. On Linux the generic
+ * provider writes app-update.yml (and publishes latest-linux.yml to the feed
+ * URL); on Windows and macOS the provider writes app-update.yml.
+ */
+function updateSourceExists(): boolean {
+  if (!app.isPackaged) return false
+  return existsSync(join(process.resourcesPath, 'app-update.yml'))
+    || existsSync(join(process.resourcesPath, 'latest-linux.yml'))
+}
+
+/**
+ * Extract markdown release notes from an updater check result. Generic feeds
+ * carry the notes as a plain markdown string in the update metadata.
+ * @param updateInfo - Checked update metadata.
+ * @returns Markdown notes, or undefined when the feed carries none.
+ */
+export function desktopUpdateReleaseNotes(updateInfo: UpdateInfo): string | undefined {
+  const notes = updateInfo.releaseNotes
+  if (typeof notes !== 'string') return undefined
+  const trimmed = notes.trim()
+  return trimmed === '' ? undefined : trimmed
+}
+
+/**
+ * Query the upstream GitHub repository for its latest release tag version.
+ * Returns the tag name without the leading "dsh-v" prefix when it's a dsh-*
+ * tag, otherwise returns the full tag name. Results are cached for 30 minutes
+ * to stay well within the 60 req/hour unauthenticated GitHub API rate limit.
+ * @returns Latest upstream version string, or undefined on any error.
+ */
+let upstreamVersionCache: { stableVersion: string | undefined; prereleaseVersion: string | undefined; networkFailed: boolean; expires: number } | undefined
+
+async function fetchUpstreamLatestVersion(): Promise<UpstreamCheckResult> {
+  const now = Date.now()
+  if (upstreamVersionCache !== undefined && upstreamVersionCache.expires > now) {
+    return { stableVersion: upstreamVersionCache.stableVersion, prereleaseVersion: upstreamVersionCache.prereleaseVersion, networkFailed: upstreamVersionCache.networkFailed }
+  }
+  const result = await fetchUpstreamLatestVersionLive()
+  upstreamVersionCache = { stableVersion: result.stableVersion, prereleaseVersion: result.prereleaseVersion, networkFailed: result.networkFailed, expires: now + UPSTREAM_CACHE_TTL_MS }
+  return result
+}
+
+/** Result of a live upstream version check: stable/prerelease versions and a network failure flag. */
+interface UpstreamCheckResult {
+  readonly stableVersion: string | undefined
+  readonly prereleaseVersion: string | undefined
+  readonly networkFailed: boolean
+}
+
+/**
+ * Parse a release tag name into a semver string by stripping the "dsh-v" prefix.
+ * dsh-v0.2.3-alpha.1 → 0.2.3-alpha.1; v0.2.3 → v0.2.3 (left as-is when prefix is absent).
+ */
+function parseReleaseTag(tagName: string): string {
+  return tagName.startsWith('dsh-v') ? tagName.slice(5) : tagName
+}
+
+async function fetchUpstreamLatestVersionLive(): Promise<UpstreamCheckResult> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), FALLBACK_HTTP_TIMEOUT_MS)
+  try {
+    // Fetch up to 10 releases to distinguish stable (non-prerelease) from prerelease versions.
+    const response = await fetch(
+      `https://api.github.com/repos/${UPSTREAM_REPO}/releases?per_page=10`,
+      {
+        headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+        signal: controller.signal,
+      },
+    )
+    if (!response.ok) return { stableVersion: undefined, prereleaseVersion: undefined, networkFailed: false }
+    const releases = await response.json() as { tag_name?: string; prerelease?: boolean }[]
+    if (!Array.isArray(releases) || releases.length === 0) {
+      return { stableVersion: undefined, prereleaseVersion: undefined, networkFailed: false }
+    }
+    let stableVersion: string | undefined
+    let prereleaseVersion: string | undefined
+    for (const release of releases) {
+      if (release === undefined || typeof release.tag_name !== 'string') continue
+      const version = parseReleaseTag(release.tag_name)
+      if (release.prerelease === true) {
+        if (prereleaseVersion === undefined) prereleaseVersion = version
+      } else {
+        if (stableVersion === undefined) stableVersion = version
+      }
+      if (stableVersion !== undefined && prereleaseVersion !== undefined) break
+    }
+    return { stableVersion, prereleaseVersion, networkFailed: false }
+  } catch {
+    return { stableVersion: undefined, prereleaseVersion: undefined, networkFailed: true }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /** Owns one updater target until its download and installation settle. */
 export class DesktopUpdateCoordinator {
   private current: DesktopUpdateState = { phase: 'idle' }
@@ -34,7 +142,12 @@ export class DesktopUpdateCoordinator {
   private readonly onProgress = (progress: ProgressInfo): void => {
     if (this.downloadGeneration !== this.generation || this.downloadOperation === undefined || this.downloaded) return
     const percent = Math.min(100, Math.max(0, progress.percent))
-    this.setState({ phase: percent >= 100 ? 'verifying' : 'downloading', ...this.target(), percent })
+    this.setState({
+      phase: percent >= 100 ? 'verifying' : 'downloading', ...this.target(), percent,
+      ...(progress.transferred !== undefined ? { transferred: progress.transferred } : {}),
+      ...(progress.total !== undefined ? { total: progress.total } : {}),
+      ...(progress.bytesPerSecond !== undefined ? { bytesPerSecond: progress.bytesPerSecond } : {}),
+    })
   }
 
   private readonly onDownloaded = (info: UpdateInfo): void => {
@@ -43,7 +156,6 @@ export class DesktopUpdateCoordinator {
   }
 
   private readonly onError = (error: Error): void => {
-    // Check/download promises own their failures. Installation can fail after quitAndInstall returns.
     if (this.current.phase === 'installing') {
       this.setState(this.failure(error, 'install'))
     }
@@ -59,12 +171,13 @@ export class DesktopUpdateCoordinator {
    * @param channel - Initial runtime channel; omitted test/local callers retain nightly.
    * @param discard - Clears settled library targets and platform resources before another channel is used.
    * @param feedState - Samples current settings config generation, unlock status, and bundled dsh version for feed headers.
+   * @param linuxUpdateFallback - Enables the Linux-only branch feed and upstream release fallback; macOS/Windows keep upstream semantics.
    */
   constructor(
     private readonly publish: (state: DesktopUpdateState) => DesktopUpdateState,
     private readonly beforeRestart: () => Promise<boolean>,
     private readonly updater: AppUpdater = autoUpdater,
-    private readonly enabled: () => boolean = () => app.isPackaged && existsSync(join(process.resourcesPath, 'app-update.yml')),
+    private readonly enabled: () => boolean = () => updateSourceExists(),
     private readonly currentVersion: () => string = () => app.getVersion(),
     private readonly downloadResult?: (success: boolean, reason?: string) => void,
     private channel: DesktopUpdateChannel = 'nightly',
@@ -74,10 +187,9 @@ export class DesktopUpdateCoordinator {
       readonly unlocked: boolean
       readonly bundledDshVersion?: string
     },
+    private readonly linuxUpdateFallback: boolean = process.platform === 'linux',
   ) {
     if (updater === autoUpdater) {
-      // electron-updater omits this internal transport property from its public declarations.
-      // Real-Electron qualification exercises the pinned dependency integration.
       const transportOwner = updater as AppUpdater & { httpExecutor: DesktopUpdateHttpExecutor }
       transportOwner.httpExecutor = new DesktopUpdateHttpExecutor(
         Number(process.env.DSH_DESKTOP_UPDATE_HTTP_IDLE_TIMEOUT_MS ?? 60_000),
@@ -103,7 +215,6 @@ export class DesktopUpdateCoordinator {
     this.updater.on('error', this.onError)
   }
 
-  /** Latest observable state; complete download identity remains main-process-owned. */
   get state(): DesktopUpdateState { return this.current }
 
   /** Reason ordinary updates are suspended, independently of the last operation result. */
@@ -247,7 +358,6 @@ export class DesktopUpdateCoordinator {
     return this.installOperation
   }
 
-  /** Remove owned listeners and prevent pending library operations from publishing into closed UI. */
   dispose(): void {
     this.disposed = true
     this.updater.off('download-progress', this.onProgress)
@@ -292,18 +402,85 @@ export class DesktopUpdateCoordinator {
     try {
       this.assertLive()
       if (!this.enabled()) throw new Error('desktop update: this application has no packaged update source')
-      const result = await this.updater.checkForUpdates()
-      if (generation !== this.generation || this.disposed) return this.current
-      if (result === null) throw new Error('desktop update: no check result was returned')
-      this.cancellation = result.cancellationToken
-      const version = result.updateInfo.version
-      if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
-      this.release = result.isUpdateAvailable && gt(version, this.currentVersion())
-        ? { kind: 'checked', version } : { kind: 'none' }
-      return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
+      const upstreamFallback = this.linuxUpdateFallback && this.channel !== 'branch' && this.channel !== 'develop'
+      return upstreamFallback
+        ? await this.checkWithUpstreamFallback(generation)
+        : await this.checkPackagedFeed(generation)
     } catch (error) {
       if (generation !== this.generation || this.disposed) return this.current
       return this.failure(error, 'check')
     }
+  }
+
+  /** Upstream macOS/Windows check flow: only the packaged feed can offer an update. */
+  private async checkPackagedFeed(generation: number): Promise<DesktopUpdateState> {
+    const result = await this.updater.checkForUpdates()
+    if (generation !== this.generation || this.disposed) return this.current
+    if (result === null) throw new Error('desktop update: no check result was returned')
+    this.cancellation = result.cancellationToken
+    const version = result.updateInfo.version
+    if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
+    this.release = result.isUpdateAvailable && gt(version, this.currentVersion())
+      ? { kind: 'checked', version } : { kind: 'none' }
+    return this.setState(this.candidate === undefined ? { phase: 'idle' } : { phase: 'available', version })
+  }
+
+  /** Linux check flow: branch feed first, then upstream releases for stable/nightly channels. */
+  private async checkWithUpstreamFallback(generation: number): Promise<DesktopUpdateState> {
+    // Level 1: check the branch's own update feed
+    let branchCheckFailed = false
+    let branchNetworkFailed = false
+    try {
+      const result = await this.updater.checkForUpdates()
+      if (generation !== this.generation || this.disposed) return this.current
+      if (result !== null) {
+        this.cancellation = result.cancellationToken
+        const version = result.updateInfo.version
+        if (valid(version) === null) throw new Error('desktop update: feed version is invalid')
+        if (this.channel === 'stable' && version.includes('-')) throw new Error('desktop update: stable feed contains a prerelease')
+        const hasBranchUpdate = result.isUpdateAvailable && gt(version, this.currentVersion())
+        if (hasBranchUpdate) {
+          const notes = desktopUpdateReleaseNotes(result.updateInfo)
+          this.release = { kind: 'checked', version }
+          return this.setState({ phase: 'available', version, ...(notes === undefined ? {} : { notes }) })
+        }
+      }
+    } catch (branchError) {
+      // Branch feed failed (e.g. no linux-latest tag published yet) — proceed to upstream
+      branchCheckFailed = true
+      branchNetworkFailed = isNetworkError(branchError)
+    }
+    // Level 2: fall back to upstream GitHub releases (skip for 'branch' channel)
+    if (this.channel === 'branch') {
+      // Branch-only mode: do not fall back to upstream; report idle or error.
+      this.release = { kind: 'none' }
+      if (branchNetworkFailed) {
+        return this.setState(this.failure(new Error('desktop update: could not reach update server (network error)'), 'check'))
+      }
+      if (branchCheckFailed) {
+        return this.setState({ phase: 'no_release' })
+      }
+      return this.setState({ phase: 'idle' })
+    }
+    const upstream = await fetchUpstreamLatestVersion()
+    if (generation !== this.generation || this.disposed) return this.current
+    const currentVersion = this.currentVersion()
+    // Prefer stable release, then prerelease
+    if (upstream.stableVersion !== undefined && gt(upstream.stableVersion, currentVersion)) {
+      return this.setState({ phase: 'upstream_available', version: upstream.stableVersion, upstreamKind: 'stable' })
+    }
+    if (upstream.prereleaseVersion !== undefined && gt(upstream.prereleaseVersion, currentVersion)) {
+      return this.setState({ phase: 'upstream_available', version: upstream.prereleaseVersion, upstreamKind: 'prerelease' })
+    }
+    // Both branch and upstream have nothing newer
+    this.release = { kind: 'none' }
+    // If both branch and upstream had network failures, report a network error
+    if (branchNetworkFailed && upstream.networkFailed) {
+      return this.setState(this.failure(new Error('desktop update: could not reach update server (network error)'), 'check'))
+    }
+    if (branchCheckFailed) {
+      return this.setState({ phase: 'no_release' })
+    }
+    return this.setState({ phase: 'idle' })
   }
 }

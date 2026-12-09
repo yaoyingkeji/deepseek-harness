@@ -27,6 +27,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 // Type-only: the `goal` SessionProjectionMap key merge (single source, the domain's pure outlet).
 import type { GoalProjection, GoalRef } from '@deepseek-ai/dsh-goal/client'
+// Type-only: pulls the `goal/completed-or-blocked` Cordis event declaration from domain.ts so ctx.remote.$on sees it.
+import type {} from '@deepseek-ai/dsh-goal'
 import type { GoalActionResult, GoalBarInjected } from './slots.ts'
 import { createGoalActivationSource } from './activation-source.ts'
 import { GoalDock } from './GoalBar.tsx'
@@ -36,6 +38,7 @@ import { goalCommandInputDefinition } from './goal-command-input.ts'
 import { goalCommandReferenceRule } from './user-text-rules.ts'
 export type {} from './user-text-rules.ts'
 import { en, ja, es, fr, de, ru, pt, zh, type GoalKey } from './locales.ts'
+import { desktopNotify } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 export { GoalBar, GoalDock } from './GoalBar.tsx'
 export type {
@@ -152,4 +155,28 @@ export function apply(ctx: ClientContext): void {
       }
     },
   }, GoalDock))
+
+  // Desktop notification when a goal completes or is blocked while the window
+  // is not focused; the GoalBar already covers focused use.
+  ctx.effect(() => ctx.remote.$on('goal/completed-or-blocked', (payload) => {
+    if (payload.operation === 'complete') {
+      desktopNotify(
+        'goal',
+        '目标已完成',
+        '一个目标已完成',
+        'Goal completed',
+        'A goal has been completed',
+        payload.sessionId,
+      )
+    } else {
+      desktopNotify(
+        'goal',
+        '目标已阻塞',
+        payload.objective ?? '一个目标被阻塞，需要关注',
+        'Goal blocked',
+        payload.objective ?? 'A goal is blocked and needs attention',
+        payload.sessionId,
+      )
+    }
+  }), 'ui-goal: desktop notification subscription')
 }

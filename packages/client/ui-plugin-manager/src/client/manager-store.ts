@@ -42,6 +42,7 @@ import type { PluginTab } from './tab-ledger.ts'
 import { shortName } from './presentation.ts'
 import { BundleDetailController, type BundleDetailsState } from './detail-store.ts'
 import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
+import { desktopNotify as sendDesktopNotify } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 /**
  * Read whether a bundle has a pending management action.
@@ -1509,7 +1510,23 @@ export class PluginManagerController {
   }
 
   private notifyHiddenInstall(outcome: Extract<ManagerNotice, { kind: 'install' }>['outcome']): void {
-    if (!this.getSnapshot().install.open) this.patch({ notice: { kind: 'install', outcome, seq: ++this.noticeSeq } })
+    if (!this.getSnapshot().install.open) {
+      this.patch({ notice: { kind: 'install', outcome, seq: ++this.noticeSeq } })
+      void this.desktopNotify(outcome)
+    }
+  }
+
+  /** Send a desktop notification for a completed or failed background install. */
+  private desktopNotify(outcome: Extract<ManagerNotice, { kind: 'install' }>['outcome']): void {
+    try {
+      const subject = this.getSnapshot().install.subject
+      const name = subject?.name ?? subject?.spec ?? 'plugin'
+      if (outcome === 'done') {
+        sendDesktopNotify('plugin', '插件安装完成', `${name} 已安装`, 'Plugin installed', `${name} installed`)
+      } else if (outcome === 'failed' || outcome === 'unconfirmed' || outcome === 'unknown') {
+        sendDesktopNotify('plugin', '插件安装失败', `${name} 安装失败`, 'Plugin installation failed', `${name} installation failed`)
+      }
+    } catch { /* ignore: notification delivery must never throw into the caller path */ }
   }
 
   /**

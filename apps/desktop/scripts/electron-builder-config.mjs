@@ -2,7 +2,7 @@ import { readInstallerLocales, renderInstallerStrings } from './installer-locale
 import { officePackageDirectories } from '../../../scripts/libreoffice-packages.mjs'
 import { sharedTextureAddonNames, verifySharedTextureAddons } from './verify-shared-texture.mjs'
 import { X509Certificate } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, chmodSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -39,6 +39,47 @@ import {
   writeMacOSAppUpdateConfig,
 } from './macos-app-update-config.mjs'
 
+/** Environment variable overriding the Linux auto-update feed base URL. */
+export const DESKTOP_LINUX_UPDATE_ENV = 'DSH_DESKTOP_LINUX_UPDATE_URL'
+
+/** Environment variable opting a build out of the upstream macOS/Windows mandatory policy. */
+export const DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV = 'DSH_DESKTOP_MANDATORY_UPDATE_POLICY'
+
+/** Environment variable overriding the release notes embedded in Linux update metadata. */
+export const DESKTOP_LINUX_RELEASE_NOTES_ENV = 'DSH_DESKTOP_LINUX_RELEASE_NOTES'
+
+/** Default release notes embedded in the Linux update feed metadata. */
+export const LINUX_UPDATE_RELEASE_NOTES = `linux-custom-titlebar 分支更新
+
+基于上游 v0.2.3-alpha.3（841f76d3）进行分支优化修改；Deepin v25 回归验证待重新构建，其它系统需自行测试。Linux 打包层已关闭仅支持 macOS/Windows 的上游强制更新策略。
+
+- 自定义标题栏：「应用 / 编辑」菜单内嵌标题栏，节约屏幕高度
+- 去除原生菜单栏，移除多余的 Toggle Developer Tools 调试项
+- 系统托盘：窗口关闭后驻留后台，托盘图标可「显示窗口 / 退出」；收到通知时图标闪烁（可开关）
+- 关闭行为可配置：点击 X 后「隐藏到托盘（默认）/ 退出应用」
+- 桌面通知（10 类）：审核请求、模型提问、后台任务、子代理结束、凭证需要、远程接入、新会话、插件操作、定时提醒、Goal 状态；每类独立开关，含「聚焦时不弹出」「非当前会话不弹出」「托盘闪烁」全局开关
+- 自动更新：AppImage 自动下载安装；branch 源只检查本源，nightly/stable 仅 Linux 回退上游
+- Office：官方 @deepseek-ai/libreoffice-kit@0.2.4（linux-x64-glibc），缺失原生引擎时报错，不回退 WASM`
+
+/**
+ * Resolve the Linux auto-update feed: the fork's stable GitHub release
+ * directory. A fixed tag (not a versioned one) is used so every installed
+ * build always sees the newest metadata; the workflow refreshes that release
+ * on each build.
+ * @param {NodeJS.ProcessEnv} env - Packaging environment.
+ * @param {string} version - Desktop semantic version (kept for diagnostics).
+ * @returns {{ channel: 'nightly' | 'stable' | 'branch', publicUrl: string }} Linux updater feed.
+ */
+export function resolveDesktopLinuxUpdateConfig(env, version) {
+  const url = env[DESKTOP_LINUX_UPDATE_ENV]?.trim()
+  return {
+    channel: 'branch',
+    publicUrl: url === undefined || url === ''
+      ? 'https://github.com/yaoyingkeji/deepseek-harness/releases/download/linux-latest/'
+      : url,
+  }
+}
+
 /**
  * Create electron-builder configuration from one release environment.
  * @param {NodeJS.ProcessEnv} env - Packaging environment.
@@ -65,10 +106,20 @@ export function createElectronBuilderConfig(
   if (env.DSH_DESKTOP_MACOS_SKIP_NOTARIZATION !== undefined && !['0', '1'].includes(env.DSH_DESKTOP_MACOS_SKIP_NOTARIZATION)) {
     throw new Error('desktop package: DSH_DESKTOP_MACOS_SKIP_NOTARIZATION must be 0 or 1')
   }
+  if (env[DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV] !== undefined
+    && !['0', '1'].includes(env[DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV])) {
+    throw new Error(`desktop package: ${DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV} must be 0 or 1`)
+  }
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
-  const policy = packagesMacOS && unsigned ? undefined : resolveDesktopPolicyEnvironment(env)
+  // Upstream's mandatory policy supports only macOS and Windows. Linux builds opt out
+  // at packaging time by default; set DSH_DESKTOP_MANDATORY_UPDATE_POLICY=1 only for
+  // explicit debugging. Upstream macOS/Windows behavior is unchanged.
+  const policyDisabled = env[DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV] === '0'
+    || (resolvedPlatform === 'linux' && env[DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV] !== '1')
+    || (packagesMacOS && unsigned)
+  const policy = policyDisabled ? undefined : resolveDesktopPolicyEnvironment(env)
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
@@ -80,6 +131,10 @@ export function createElectronBuilderConfig(
   const receiverBase = `lib/native/${resolvedPlatform}-${resolvedArch}/frame-forwarding`
   const unpack = [`${receiverBase}.json`, '**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,
+    // Upstream's generic template omits the glibc ABI suffix used by the official Linux kit.
+    ...(resolvedPlatform === 'linux'
+      ? ['**/node_modules/@deepseek-ai/libreoffice-kit-linux-*-glibc/**/*']
+      : []),
     // LaunchServices opens the Computer Use helper as an application, so every file of its bundles stays on disk.
     // Both architectures ship: they form one notarized payload whose manifest staging verifies as a whole.
     '**/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*',
@@ -105,12 +160,19 @@ export function createElectronBuilderConfig(
   if (windowsSigner !== undefined) {
     installWindowsNsisBootstrapSigner({ sign: windowsSigner })
   }
-  const update = unsigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
-  if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
   // electron-builder merges extraMetadata into the packaged manifest, so a build version here reaches
   // the artifact names, the update feed, and the installed app.getVersion() the updater compares against.
   const productVersion = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
   const buildVersion = resolveDesktopBuildVersion(env, productVersion)
+  // Debian allows only `.` (not `-` without a revision) in a native version.
+  // GitHub Releases also rewrites `~` to `.` in asset names, so use `.` here to
+  // keep the published filename, update feed URL and SHA256SUMS consistent.
+  const debVersion = buildVersion.replace(/-/g, '.')
+  const update = unsigned ? undefined : resolvedPlatform === 'linux'
+    ? resolveDesktopLinuxUpdateConfig(env, productVersion)
+    : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)
+  if (preparedRuntime !== undefined) buildPaths.dsh = preparedRuntime
+  if (update?.channel === 'latest' && buildVersion.includes('-')) throw new Error('desktop package: latest requires a stable version')
   const packaged = resolveDesktopBuildCommit(env)
   return {
     appId,
@@ -125,8 +187,29 @@ export function createElectronBuilderConfig(
     productName: 'DeepSeek Harness',
     // The default copyright uses author.name; this line names the product instead.
     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
+    // Embed the branch release notes in the update feed metadata so the
+    // update prompt can show what changed in each release.
+    ...(update === undefined ? {} : {
+      releaseInfo: {
+        releaseName: `DeepSeek Harness ${productVersion}`,
+        releaseNotes: env[DESKTOP_LINUX_RELEASE_NOTES_ENV]?.trim() || LINUX_UPDATE_RELEASE_NOTES,
+      },
+    }),
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
+    // The shared template keeps upstream's official naming for macOS/Windows.
     artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+    // Linux AppImage follows the official release naming
+    // (`deepseek-harness-<version>-linux-x64.AppImage`). electron-builder expands
+    // `${arch}` to `x86_64` for AppImage, so use the target's `x64`/`arm64` name
+    // instead. Debian keeps its native `_<version>_amd64.deb` convention.
+    appImage: {
+      artifactName: `deepseek-harness-\${version}-linux-${resolvedArch}${output.suffix}.\${ext}`,
+    },
+    deb: {
+      // `debVersion` is embedded at config load time; `${arch}` and `${ext}` remain
+      // electron-builder macros and are expanded per target.
+      artifactName: `deepseek-harness_${debVersion}_\${arch}${output.suffix}.\${ext}`,
+    },
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,
@@ -169,6 +252,18 @@ export function createElectronBuilderConfig(
     extraResources: [
       { from: buildPaths.runtime, to: 'runtime' },
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
+      // Linux: transparent-background PNGs generated from SVG.
+      // icon-color.png: colorful logo for notifications and window icon
+      // icon-dark.png: black logo for tray in light theme
+      // icon-light.png: white logo for tray in dark theme
+      ...(resolvedPlatform === 'linux' ? [
+        { from: fileURLToPath(new URL('../resources/icon-color.png', import.meta.url)), to: 'icon-color.png' },
+        { from: fileURLToPath(new URL('../resources/icon-dark.png', import.meta.url)), to: 'icon-dark.png' },
+        { from: fileURLToPath(new URL('../resources/icon-light.png', import.meta.url)), to: 'icon-light.png' },
+        // Statically-linked X11 tool: Electron 44 setIcon() does not set
+        // _NET_WM_ICON on Linux, so we call this after window creation.
+        { from: fileURLToPath(new URL('../resources/native/set-net-wm-icon', import.meta.url)), to: 'set-net-wm-icon' },
+      ] : []),
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
     ],
@@ -219,6 +314,12 @@ export function createElectronBuilderConfig(
           context.packager.appInfo.updaterCacheDirName)
       }
       await verifyDesktopRuntime(buildPaths.dsh, productVersion, { platform: resolvedPlatform, arch: resolvedArch })
+      // Linux: the statically-linked set-net-wm-icon helper ships without the
+      // executable bit on Windows CI runners that do not preserve Unix modes;
+      // restore it so execFile in main.ts does not throw EACCES at runtime.
+      if (resolvedPlatform === 'linux') {
+        chmodSync(join(resourcesDir, 'set-net-wm-icon'), 0o755)
+      }
       // Unsigned Windows builds skip electron-builder's afterSign hook.
       if (packagesWindows && unsigned) await verifyWindowsAsarUnpack(buildPaths.dsh, resourcesDir, windowsCode)
     },
@@ -262,8 +363,17 @@ export function createElectronBuilderConfig(
       target: ['nsis'],
     },
     linux: {
+      icon: fileURLToPath(new URL('../resources/icons', import.meta.url)),
       category: 'Development',
-      target: ['AppImage'],
+      maintainer: 'DeepSeek AI',
+      synopsis: 'Desktop shell for a bundled dsh runtime and external plugins',
+      executableName: 'deepseek-harness',
+      desktop: {
+        entry: {
+          StartupWMClass: 'deepseek-ai-dsh-desktop',
+        },
+      },
+      target: ['AppImage', 'deb'],
     },
     nsis: {
       uninstallDisplayName: '${productName}',

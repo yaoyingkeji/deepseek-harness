@@ -1,13 +1,16 @@
-/** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
-
 import { installFileActions } from './file-actions.ts'
 import { configurationFailure, channelSaveFailure, configurationMessage } from './update-configuration.ts'
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import { DesktopUpdateSettings, type DesktopUpdateConfigVersion } from './update-settings.ts'
 import { isDesktopUpdateChannel } from './settings-file.ts'
 import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-product-analytics/types'
+import type { DesktopMessages } from './locale.ts'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
-import { access, readFile, writeFile } from 'node:fs/promises'
+/** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
+
+import { access, readFile, writeFile, copyFile, chmod } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -23,6 +26,7 @@ import {
   protocol,
   session,
   shell,
+  Notification,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
@@ -39,9 +43,8 @@ import { DesktopBackendController } from './backend-controller.ts'
 import { DESKTOP_IPC, SCHEME, assertDesktopSender, type DesktopUpdateState } from './ipc.ts'
 import { readDeviceInfo } from './device-info.ts'
 import { desktopUpdateReadyConfirmation, formatDesktopMessage, resolveDesktopLocale, resolveDesktopStartupLocale } from './locale.ts'
-import type { DesktopMessages } from './locale.ts'
 import { claimDesktopSingleInstance } from './single-instance.ts'
-import { DesktopUpdateCoordinator } from './update-coordinator.ts'
+import { DesktopUpdateCoordinator, UPSTREAM_REPO } from './update-coordinator.ts'
 import { prepareDesktopUpdateWindow } from './update-window.ts'
 import { DesktopCommandManager } from './command-management.ts'
 import { serveWebDocument, forwardWebRequest, removeLegacyHostCookies } from './web-document.ts'
@@ -62,7 +65,7 @@ import { DesktopMandatoryUpdatePolicy, resolveDesktopPolicyConfig, type DesktopP
 import { desktopClientMetadata, desktopClientVersion } from './client-metadata.ts'
 import { DesktopMandatoryUpdateWindow } from './mandatory-update-window.ts'
 import { DesktopPolicyTestAuth } from './policy-test-auth.ts'
-import { readDesktopSettings } from './settings.ts'
+import { readDesktopSettings, writeDesktopSettings, DESKTOP_NOTIFICATION_DEFAULTS, type DesktopCloseBehavior, type DesktopNotificationCategory, type DesktopNotificationSettings } from './settings.ts'
 import { readDesktopLocaleCache, writeDesktopLocaleCache } from './locale-cache.ts'
 import { DesktopUpdateDialog, type UpdateDialogOptions } from './update-dialog.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
@@ -278,6 +281,15 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       titleBarOverlay: { height: WINDOWS_TITLEBAR_HEIGHT, color: chromeFallbackFill(),
         symbolColor: nativeTheme.shouldUseDarkColors ? '#f9fafb' : '#0f1115' },
     } : {}),
+    // Linux has no native overlay for a hidden caption; the renderer draws its
+    // own window controls beside the caption menus.
+    ...(process.platform === 'linux' && primary ? {
+      titleBarStyle: 'hidden' as const,
+      // Linux: set the window icon so the taskbar/dock shows the app logo
+      // instead of a generic gear. Uses the colorful logo (matching macOS Dock),
+      // not the theme-dependent tray icon.
+      icon: nativeImage.createFromPath(join(process.resourcesPath, 'icon-color.png')),
+    } : {}),
     // hiddenInset places traffic lights inside the sidebar; sidebar vibrancy
     // needs a transparent window background to show through the page.
     ...(process.platform === 'darwin' ? {
@@ -303,11 +315,50 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     },
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (['http:', 'https:'].includes(new URL(url).protocol)) void shell.openExternal(url)
+    try {
+      if (['http:', 'https:'].includes(new URL(url).protocol)) void shell.openExternal(url)
+    } catch { /* invalid url: deny silently */ }
     return { action: 'deny' }
   })
-  if (process.platform === 'darwin' || process.platform === 'win32') {
-    // Fullscreen hides native window controls; overlays drop their caption clearance.
+  // Linux: Electron 44 BrowserWindow({icon}) and window.setIcon() do NOT set
+  // the _NET_WM_ICON X11 property — Deepin/GNOME docks fall back to a generic
+  // gear or a white background. We work around this by calling a small
+  // statically-linked X11 tool that sets _NET_WM_ICON directly via XChangeProperty.
+  // The window/taskbar icon is always the colorful logo (matching macOS Dock),
+  // independent of light/dark theme — only the tray icon follows the theme.
+  if (process.platform === 'linux' && primary) {
+    const iconColorPath = join(process.resourcesPath, 'icon-color.png')
+    const toolPath = join(process.resourcesPath, 'set-net-wm-icon')
+    // window.setIcon() first (sets WM_HINTS on some window managers)
+    const iconImg = nativeImage.createFromPath(iconColorPath)
+    if (!iconImg.isEmpty()) window.setIcon(iconImg)
+    // Then set _NET_WM_ICON via the X11 tool for docks that require it.
+    // 256×256 gives crisp rendering on HiDPI docks (32px slot × 2x scale = 64px).
+    const sizedIcon = iconImg.isEmpty() ? iconImg : iconImg.resize({ width: 256, height: 256 })
+    const tmpIconPath = join(app.getPath('temp'), 'deepseek-harness-net-wm-icon.png')
+    if (!sizedIcon.isEmpty()) {
+      void writeFile(tmpIconPath, sizedIcon.toPNG()).then(async () => {
+        const handle = window.getNativeWindowHandle()
+        const winId = `0x${handle.length >= 8 ? handle.readBigUInt64LE().toString(16) : handle.readUInt32LE().toString(16)}`
+        // AppImage ships a read-only squashfs; if the set-net-wm-icon helper
+        // lacks the executable bit (afterPack chmod did not survive packaging),
+        // copy it to a writable temp path and run from there.
+        let execPath = toolPath
+        try {
+          await access(toolPath, constants.X_OK)
+        } catch {
+          execPath = join(app.getPath('temp'), 'set-net-wm-icon')
+          await copyFile(toolPath, execPath)
+          await chmod(execPath, 0o755)
+        }
+        execFile(execPath, [winId, tmpIconPath], (err) => {
+          if (err) console.warn('desktop: failed to set _NET_WM_ICON', err)
+        })
+      }).catch((error: unknown) => { console.warn('desktop: failed to write _NET_WM_ICON temp file', error) })
+    }
+  }
+  if (process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux') {
+    // Fullscreen hides native window controls; captions drop their clearance.
     const sendFullscreen = (): void => {
       if (!window.isDestroyed()) window.webContents.send(DESKTOP_IPC.windowFullscreen, window.isFullScreen())
     }
@@ -316,6 +367,16 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     // Reloads and navigations re-register the preload listener; resend the
     // current state so a fullscreen reload does not fall back to windowed CSS.
     window.webContents.on('did-finish-load', sendFullscreen)
+  }
+  if (process.platform === 'linux') {
+    // Custom Linux caption window controls mirror the maximize state so the
+    // caption button swaps between maximize and restore glyphs.
+    const sendMaximized = (): void => {
+      if (!window.isDestroyed()) window.webContents.send(DESKTOP_IPC.windowMaximized, window.isMaximized())
+    }
+    window.on('maximize', sendMaximized)
+    window.on('unmaximize', sendMaximized)
+    window.webContents.on('did-finish-load', sendMaximized)
   }
   if (process.platform === 'win32' && primary) {
     const updateBackground = (): void => {
@@ -367,26 +428,30 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       const messages = currentDesktopLocale().messages
       Menu.buildFromTemplate(items.map(item => ({
         ...item,
-        ...(process.platform === 'win32' && item.role !== undefined && item.role in messages
+        ...(item.role !== undefined && item.role in messages
           ? { label: messages[item.role as keyof typeof messages] } : {}),
         accelerator: '',
       }))).popup({ window })
     }
   })
   window.webContents.on('will-navigate', (event, url) => {
-    const destination = new URL(url)
-    const current = new URL(window.webContents.getURL())
-    if (destination.protocol !== `${SCHEME}:`
-      && !(destination.protocol === 'http:' && destination.origin === current.origin)) {
+    try {
+      const destination = new URL(url)
+      const current = new URL(window.webContents.getURL())
+      if (destination.protocol !== `${SCHEME}:`
+        && !(destination.protocol === 'http:' && destination.origin === current.origin)) {
+        event.preventDefault()
+        if (['http:', 'https:'].includes(destination.protocol)) void shell.openExternal(url)
+      }
+    } catch {
       event.preventDefault()
-      if (['http:', 'https:'].includes(destination.protocol)) void shell.openExternal(url)
     }
   })
   return window
 }
 
 async function main(): Promise<void> {
-  const desktopSettings = await readDesktopSettings(app.getPath('userData'))
+  let desktopSettings = await readDesktopSettings(app.getPath('userData'))
   void pruneCrashReports(app.getPath('logs'))
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
@@ -453,6 +518,38 @@ async function main(): Promise<void> {
   let mandatoryUI: DesktopMandatoryUpdateWindow | undefined
   let policyAuth: DesktopPolicyTestAuth | undefined
   let tray: DesktopTray | undefined
+  /** Track which session is currently shown in the UI. */
+  let currentSessionId: string | undefined
+  /**
+   * Sessions with unread notifications, in arrival order, so a tray click or
+   * notification click opens the first pending session and successive clicks
+   * walk later ones. Cleared as the user opens each session.
+   */
+  let unreadSessionQueue: string[] = []
+  let unreadPending = false
+  /**
+   * Active native notifications held to prevent premature GC from dropping
+   * click listeners before the user interacts with them.
+   */
+  const activeNotifications = new Set<Notification>()
+  /**
+   * Cross-platform window attention: complements tray.flash() so the taskbar
+   * / Dock also signals unread notifications. On Linux, flashFrame sets the
+   * X11 urgency hint (WM_HINTS) that Deepin/GNOME docks honor even when no
+   * SNI tray icon is visible; on Windows it blinks the taskbar button.
+   * macOS uses app.dock.bounce since flashFrame is a no-op there.
+   */
+  const flashMainWindow = (): void => {
+    if (mainWindow !== undefined && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
+      if (process.platform === 'darwin') app.dock?.bounce('informational')
+      else mainWindow.flashFrame(true)
+    }
+  }
+  const stopFlashMainWindow = (): void => {
+    if (mainWindow !== undefined && !mainWindow.isDestroyed() && process.platform !== 'darwin') {
+      mainWindow.flashFrame(false)
+    }
+  }
   /**
    * The operating system is ending the session: the quit skips its confirmation. Windows sets it
    * on the definitive session-end message. macOS sets it on the power-off notification, which
@@ -479,9 +576,18 @@ async function main(): Promise<void> {
   // Copy comes from the same locale as the update prompts so the dialog
   // chrome and its content never mix languages.
   const showAbout = async (): Promise<void> => {
-    await ordinaryMessageBox({ type: 'info', title: locale.messages.aboutMenu, message: locale.messages.aboutProduct,
-      detail: formatDesktopMessage(locale.messages.aboutVersion, { version: app.getVersion() }),
-      buttons: [locale.messages.updateAcknowledge], cancelId: 0 })
+    const result = await ordinaryMessageBox({ type: 'info', title: locale.messages.aboutMenu, message: locale.messages.aboutProduct,
+      detail: [
+        formatDesktopMessage(locale.messages.aboutVersion, { version: app.getVersion() }),
+        '',
+        locale.messages.aboutHomepageLabel,
+        locale.messages.aboutHomepageUrl,
+        '',
+        locale.messages.aboutBranchNote,
+      ].join('\n'),
+      buttons: [locale.messages.updateAcknowledge, locale.messages.aboutHomepageButton], cancelId: 0 })
+    // The homepage button opens the fork repository in the default browser.
+    if (result.response === 1) void shell.openExternal(locale.messages.aboutHomepageUrl)
   }
   const commandManager = new DesktopCommandManager({
     resources: process.resourcesPath,
@@ -568,14 +674,13 @@ async function main(): Promise<void> {
     return {
       start: async () => {
         const ready = await host.start()
-        const cookie = ready.authenticationCookie
-        hostCookie = cookie
+        hostCookie = ready.authenticationCookie
         hostUrl = ready.url
         void removeLegacyHostCookies(session.defaultSession.cookies, ready.url)
           .catch((error: unknown) => { console.error('desktop: legacy Host cookie cleanup failed', error) })
         if (ready.injections === undefined) throw new Error('Desktop Host did not provide boot injections')
         injections = ready.injections
-        welcomeBackend = connectDesktopWelcome(ready.url, cookie)
+        welcomeBackend = connectDesktopWelcome(ready.url, hostCookie)
         analyticsEnabled = await welcomeBackend.analyticsEnabled().catch(() => false)
         if (!reportedLaunch) { reportedLaunch = true; void track('desktop_app_launch', {}) }
         stopAccount?.()
@@ -728,7 +833,8 @@ async function main(): Promise<void> {
 
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
   const defaultChannel = typeof manifest === 'object' && manifest !== null
-    && 'dshDesktopUpdateChannel' in manifest && manifest.dshDesktopUpdateChannel === 'develop' ? 'develop' : 'stable'
+    && 'dshDesktopUpdateChannel' in manifest && manifest.dshDesktopUpdateChannel === 'develop' ? 'develop'
+      : process.platform === 'linux' ? 'branch' : 'stable'
   const channelSettings = new DesktopUpdateSettings(app.getPath('userData'), defaultChannel)
   const initialChannel = await channelSettings.load()
   let configVersion: DesktopUpdateConfigVersion = initialChannel.kind === 'ready' ? initialChannel.configVersion : '0'
@@ -802,6 +908,7 @@ async function main(): Promise<void> {
     updateChannel,
     undefined,
     () => ({ configVersion, unlocked: channelState?.unlocked ?? false, bundledDshVersion: readBundledDshVersion() }),
+    process.platform === 'linux',
   )
 
   if (initialChannel.kind === 'error') updates.suspendConfiguration(initialChannel.error.path)
@@ -963,10 +1070,10 @@ async function main(): Promise<void> {
     try {
       const kind = await updates.switchChannel(channel, async () => {
         try {
-          const unlocked = channelState?.unlocked === true || unlock
-          await channelSettings.save(channel, unlocked)
+          // An explicit UI selection confirms the new feed, including nightly eligibility.
+          await channelSettings.save(channel, true)
           configVersion = '1'
-          if (channelState !== undefined) channelState = { ...channelState, unlocked }
+          if (channelState !== undefined) channelState = { ...channelState, unlocked: true }
         } catch (error) {
           if (channelSaveFailure(error) === 'uncertain') {
             configVersion = '0'
@@ -1001,9 +1108,19 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return changeChannel(channel, false)
   })
-  ipcMain.handle(DESKTOP_IPC.updatesChannelUnlock, (event) => {
+  ipcMain.handle(DESKTOP_IPC.updatesChannelUnlock, async (event): Promise<DesktopChannelChangeResult> => {
     assertProductSender(event)
-    return changeChannel('nightly', true)
+    if (channelState === undefined) throw new Error('desktop update: settings are not initialized')
+    try {
+      await channelSettings.unlock()
+      configVersion = '1'
+      const state = publishChannel({ ...channelState, unlocked: true })
+      return { kind: 'unchanged', state }
+    } catch (error) {
+      console.error('desktop update: channel unlock failed', error)
+      const state = publishChannel({ ...channelState })
+      return { kind: 'failed', state, reason: channelSaveFailure(error) }
+    }
   })
   ipcMain.handle(DESKTOP_IPC.updatesStatus, (event) => {
     assertProductSender(event)
@@ -1087,10 +1204,237 @@ async function main(): Promise<void> {
     }).finally(() => { configurationPrompt = undefined })
     return configurationPrompt
   }
+  // The close-button behavior preference is owned by the Electron shell settings.
+  const persistDesktopSettings = (): void => {
+    void writeDesktopSettings(app.getPath('userData'), desktopSettings).catch((error: unknown) => {
+      console.error('desktop settings: write failed', error)
+    })
+  }
+  ipcMain.handle(DESKTOP_IPC.windowCloseBehaviorGet, (event) => {
+    assertProductSender(event)
+    return desktopSettings.window.closeBehavior
+  })
+  ipcMain.handle(DESKTOP_IPC.windowCloseBehaviorSet, (event, behavior: unknown) => {
+    assertProductSender(event)
+    if (behavior !== 'hide' && behavior !== 'quit') throw new Error('desktop close behavior: must be hide or quit')
+    const next: DesktopCloseBehavior = behavior
+    desktopSettings = { ...desktopSettings, window: { closeBehavior: next } }
+    persistDesktopSettings()
+  })
+
+  ipcMain.handle(DESKTOP_IPC.notify, (event, input: unknown) => {
+    assertProductSender(event)
+    if (typeof input !== 'object' || input === null
+      || typeof (input as { title?: unknown }).title !== 'string'
+      || typeof (input as { body?: unknown }).body !== 'string'
+      || !(['approval', 'question', 'job', 'subagent', 'credential', 'remote', 'session', 'plugin', 'schedule', 'goal'] as const)
+        .includes((input as { category?: unknown }).category as DesktopNotificationCategory)) {
+      throw new Error('desktop notify: title, body and category are required')
+    }
+    const { category, title, body } = input as { category: DesktopNotificationCategory; title: string; body: string }
+    const sessionId = (input as { sessionId?: unknown }).sessionId
+    if (sessionId !== undefined && typeof sessionId !== 'string') {
+      throw new Error('desktop notify: sessionId must be a string')
+    }
+    if (!desktopSettings.notifications[category]) return
+    // Non-current-session notifications (e.g. an approval request in session A
+    // while the user is viewing session B) are always shown: they carry
+    // time-sensitive actions the user must act on, and suppressing them leaves
+    // the agent blocked with no visible cue. The tray blink and native popup
+    // both fire so the user is reliably alerted regardless of which tab is open.
+    // The tray carries the unread state like QQ / WeChat: any notification
+    // that survives the category filter starts the blink and remembers its
+    // target session so a tray click jumps straight to that conversation (or
+    // the settings surface for session-less notices). This runs before the
+    // focus-redundancy check so the tray still blinks for the visible session
+    // while the window is focused.
+    //
+    // When the notification belongs to the session the user is already viewing
+    // in a focused window, skip queueing: the in-app panel already shows it, and
+    // queueing would leave a stale entry that no code path clears after the user
+    // resolves the approval or question without switching sessions — the tray
+    // would then blink indefinitely. The tray still blinks as an attention cue,
+    // but unreadPending stays in sync with the queue so a tray click does not
+    // emit a spurious notifyAction(undefined) for an already-visible session.
+    const isCurrentFocused = sessionId !== undefined && sessionId === currentSessionId
+      && mainWindow !== undefined && !mainWindow.isDestroyed() && mainWindow.isFocused()
+    // Only track unread state when the notification is queued (non-focused
+    // session) or has no session at all (credential/remote notices still need
+    // tray attention). A focused-session notice does not set unreadPending so
+    // the queue and the flag never diverge.
+    if (sessionId === undefined || !isCurrentFocused) {
+      unreadPending = true
+      if (sessionId !== undefined && !unreadSessionQueue.includes(sessionId)) unreadSessionQueue.push(sessionId)
+    }
+    // Tray flash: for a focused-session notice, only approval/question (types
+    // that require user action) start the blink — the in-app panel already
+    // shows them, but the user may not notice and the agent is blocked until
+    // they act. Informational notices (job/goal/etc.) in a focused session are
+    // already visible and need no tray attention. Non-focused sessions always
+    // flash so the user is alerted to switch back.
+    const needsAction = category === 'approval' || category === 'question'
+    if (desktopSettings.notifications.trayFlash && (!isCurrentFocused || needsAction)) {
+      tray?.flash()
+      flashMainWindow()
+    }
+    // Focus mode: when "focused" is off (the default), the native popup for
+    // the session the user is already looking at is redundant — the in-app
+    // panel shows it. A background session, or a notice without a session
+    // (credential / remote-access), is not redundant while focused, so it
+    // still surfaces. Turning the switch on notifies regardless of focus.
+    const forVisibleSession = sessionId !== undefined && (currentSessionId === undefined
+      || sessionId === currentSessionId)
+    const focusedOnVisible = !desktopSettings.notifications.focused
+      && forVisibleSession
+      && mainWindow !== undefined && !mainWindow.isDestroyed() && mainWindow.isFocused()
+    if (focusedOnVisible) return
+    // Non-current-session suppression: when the switch is off, background
+    // sessions are still tracked (tray blink + unread queue) but the native
+    // popup is skipped to avoid interrupting work in the active session.
+    const isNonCurrent = sessionId !== undefined && currentSessionId !== undefined && sessionId !== currentSessionId
+    if (!desktopSettings.notifications.nonCurrentSession && isNonCurrent) return
+    if (!Notification.isSupported()) return
+    const iconPath = process.platform === 'win32'
+      ? (development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico'))
+      : (development ? join(app.getAppPath(), 'resources', 'icon-color.png') : join(process.resourcesPath, 'icon-color.png'))
+    try {
+      const sticky = desktopSettings.notifications.sticky[category] ?? false
+      const notification = new Notification({ title, body, icon: iconPath, silent: false, timeoutType: sticky ? 'never' : 'default' })
+      activeNotifications.add(notification)
+      const releaseNotification = (): void => { activeNotifications.delete(notification); notification.removeAllListeners() }
+      notification.on('close', releaseNotification)
+      notification.on('failed', releaseNotification)
+      // Clicking the notification focuses the window and tells the web UI
+      // which session's approval or question panel to surface.
+      notification.on('click', () => {
+        releaseNotification()
+        // Directly show and focus the window, bypassing focusPrimaryWindow's
+        // enteredWorkspace guard: a notification click must always reveal the
+        // window so the user can act on the pending approval or question.
+        if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore()
+          mainWindow.show()
+          mainWindow.focus()
+          // Remove the clicked notification's own session from the unread queue
+          // (if present) so the queue stays consistent; otherwise pop the next
+          // pending session for successive clicks.
+          let target: string | undefined
+          if (sessionId !== undefined) {
+            const i = unreadSessionQueue.indexOf(sessionId)
+            if (i !== -1) unreadSessionQueue.splice(i, 1)
+            target = sessionId
+          } else {
+            target = unreadSessionQueue.shift()
+          }
+          if (unreadSessionQueue.length === 0) { unreadPending = false; tray?.stopFlash(); stopFlashMainWindow() }
+          mainWindow.webContents.send(DESKTOP_IPC.notifyAction, target)
+        } else {
+          focusPrimaryWindow()
+        }
+      })
+      notification.show()
+    } catch (error) {
+      console.warn('desktop notification: unavailable', error)
+    }
+  })
+
+  // Resolve a notification after the user has answered an approval or question
+  // in the UI: remove its session from the unread queue and stop the tray flash
+  // so the icon does not keep pulsing once the user has already acted.
+  ipcMain.handle(DESKTOP_IPC.notifyDismiss, (event, sessionId?: unknown) => {
+    assertProductSender(event)
+    if (sessionId !== undefined) {
+      if (typeof sessionId !== 'string') throw new Error('desktop notify-dismiss: sessionId must be a string')
+      const index = unreadSessionQueue.indexOf(sessionId)
+      if (index !== -1) unreadSessionQueue.splice(index, 1)
+    }
+    // Even a focused-session notice (never queued) starts the tray flash; once
+    // the user resolves it, clear all pending state and stop blinking.
+    if (unreadSessionQueue.length === 0) {
+      unreadPending = false
+      tray?.stopFlash()
+      stopFlashMainWindow()
+    }
+  })
+
+  // Notification category switches owned by the Electron shell settings.
+  ipcMain.handle(DESKTOP_IPC.notificationsGet, (event) => {
+    assertProductSender(event)
+    return desktopSettings.notifications satisfies DesktopNotificationSettings
+  })
+  ipcMain.handle(DESKTOP_IPC.notificationsSet, (event, category: unknown, enabled: unknown) => {
+    assertProductSender(event)
+    const categories = ['approval', 'question', 'job', 'subagent', 'credential', 'remote', 'session', 'plugin', 'schedule', 'goal', 'focused', 'nonCurrentSession', 'trayFlash'] as const
+    const stickyCategories = ['approval', 'question', 'job', 'subagent', 'credential', 'remote', 'session', 'plugin', 'schedule', 'goal'] as const
+    // Accept sticky sub-keys as `sticky:<category>` so the same IPC handles them.
+    const isStickyKey = typeof category === 'string' && category.startsWith('sticky:')
+    const baseCategory = isStickyKey ? (category as string).slice(7) : category
+    if (!isStickyKey && !categories.includes(baseCategory as typeof categories[number])) {
+      throw new Error('desktop notifications: unknown category')
+    }
+    if (isStickyKey && !stickyCategories.includes(baseCategory as typeof stickyCategories[number])) {
+      throw new Error('desktop notifications: unknown sticky category')
+    }
+    if (typeof enabled !== 'boolean') throw new Error('desktop notifications: enabled must be true or false')
+    if (isStickyKey) {
+      const cat = baseCategory as DesktopNotificationCategory
+      desktopSettings = {
+        ...desktopSettings,
+        notifications: {
+          ...desktopSettings.notifications,
+          sticky: { ...desktopSettings.notifications.sticky, [cat]: enabled },
+        },
+      }
+    } else {
+      const typedCategory = baseCategory as DesktopNotificationCategory | 'focused' | 'nonCurrentSession' | 'trayFlash'
+      desktopSettings = {
+        ...desktopSettings,
+        notifications: { ...desktopSettings.notifications, [typedCategory]: enabled },
+      }
+      // Turning the tray-flash switch off while blinking stops the blink
+      // immediately so the icon does not keep pulsing against the user's wish.
+      if (typedCategory === 'trayFlash' && !enabled) { tray?.stopFlash(); stopFlashMainWindow() }
+    }
+    persistDesktopSettings()
+  })
+  ipcMain.handle(DESKTOP_IPC.notificationsReset, (event) => {
+    assertProductSender(event)
+    tray?.stopFlash()
+    stopFlashMainWindow()
+    unreadPending = false
+    unreadSessionQueue = []
+    desktopSettings = {
+      ...desktopSettings,
+      notifications: { ...DESKTOP_NOTIFICATION_DEFAULTS },
+    }
+    persistDesktopSettings()
+    return desktopSettings.notifications satisfies DesktopNotificationSettings
+  })
+
+  // Track which session the UI is currently viewing so non-current-session
+  // filtering can suppress background-session notifications when disabled.
+  ipcMain.handle(DESKTOP_IPC.setCurrentSession, (event, sessionId: unknown) => {
+    assertProductSender(event)
+    if (sessionId !== undefined && typeof sessionId !== 'string') {
+      throw new Error('desktop set-current-session: sessionId must be a string or undefined')
+    }
+    currentSessionId = sessionId
+    // If the user switched to a session that had unread notifications, remove
+    // it from the pending queue. When no pending sessions remain, the blink
+    // has served its purpose: stop flashing so the tray icon stays steady.
+    if (unreadPending && sessionId !== undefined) {
+      const index = unreadSessionQueue.indexOf(sessionId)
+      if (index !== -1) unreadSessionQueue.splice(index, 1)
+      if (unreadSessionQueue.length === 0) {
+        tray?.stopFlash()
+        stopFlashMainWindow()
+        unreadPending = false
+      }
+    }
+  })
 
   let promptOperation: Promise<void> | undefined
   let policyAuthenticationQueued = false
-  /** Present check results only while their captured channel revision remains current. */
   const openUpdatePrompt = (manual = false): Promise<void> => {
     if (channelState?.error !== undefined) {
       return showConfigurationError()
@@ -1128,7 +1472,7 @@ async function main(): Promise<void> {
       try {
         let state = updates.state
         const revision = updates.revision
-        if (manual || state.phase === 'idle' || (state.phase === 'error' && state.failedOperation === 'check')) {
+        if (manual || state.phase === 'idle' || state.phase === 'no_release' || state.phase === 'upstream_available' || (state.phase === 'error' && state.failedOperation === 'check')) {
           controller = new AbortController()
           ordinaryDialogs.add(controller)
           const parent = currentDialogWindow()
@@ -1148,6 +1492,29 @@ async function main(): Promise<void> {
             detail: formatDesktopMessage(locale.messages.updateCurrentDetail, { version: app.getVersion() }) })
           return
         }
+        if (state.phase === 'no_release') {
+          const noReleaseMessage = updates.selectedChannel === 'branch'
+            ? locale.messages.updateNoReleaseBranch
+            : locale.messages.updateNoRelease
+          await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
+            message: noReleaseMessage,
+            detail: formatDesktopMessage(locale.messages.updateCurrentDetail, { version: app.getVersion() }) })
+          return
+        }
+        if (state.phase === 'upstream_available') {
+          const messageKey = state.upstreamKind === 'stable'
+            ? locale.messages.updateUpstreamAvailableStable
+            : locale.messages.updateUpstreamAvailablePrerelease
+          const result = await ordinaryMessageBox({ type: 'info', title: locale.messages.updateCheckTitle,
+            message: formatDesktopMessage(messageKey, { version: state.version ?? '', current: app.getVersion() }),
+            buttons: [locale.messages.updateUpstreamViewOnGithub, locale.messages.updateDownloadPackage, locale.messages.updateClose], cancelId: 2 })
+          if (result.response === 0) {
+            void shell.openExternal(`https://github.com/${UPSTREAM_REPO}/releases/latest`).catch(() => undefined)
+          } else if (result.response === 1) {
+            void shell.openExternal('https://github.com/yaoyingkeji/deepseek-harness/releases/tag/linux-latest').catch(() => undefined)
+          }
+          return
+        }
         if (state.phase === 'ready' || (state.phase === 'error' && state.failedOperation === 'install')) {
           if (state.version !== undefined) {
             failedOperation = 'install'
@@ -1157,9 +1524,11 @@ async function main(): Promise<void> {
         }
         if (state.phase !== 'available' && !(state.phase === 'error' && state.failedOperation === 'download')) return
         if (manual) {
+          const notes = state.notes
           const result = await ordinaryMessageBox({ title: locale.messages.updateCheckTitle,
             message: formatDesktopMessage(locale.messages.updateAvailable, { version: state.version ?? '' }),
-            detail: locale.messages.updateDetail,
+            detail: notes === undefined ? locale.messages.updateDetail
+              : `${locale.messages.updateDetail}\n\n${locale.messages.updateNotes}\n${notes}`,
             buttons: [locale.messages.updateDownload], cancelId: 1 })
           if (result.response !== 0) return
         }
@@ -1287,9 +1656,9 @@ async function main(): Promise<void> {
       { role: 'unhide', label: currentDesktopLocale().messages.showAllApplications }, { type: 'separator' }]
     : []
   const applicationItems = (): MenuItemConstructorOptions[] => [
-    // Windows has no system About panel; Electron's fallback is a plain
-    // message box, so the shell shows its own dimmed dialog instead.
-    process.platform === 'win32'
+    // Windows and Linux have no native About panel; Electron's fallback is a
+    // plain message box, so the shell shows its own dimmed dialog instead.
+    process.platform === 'win32' || process.platform === 'linux'
       ? { label: currentDesktopLocale().messages.aboutMenu,
         click: () => { void showAbout().catch((error: unknown) => { console.error(error) }) } }
       : { label: currentDesktopLocale().messages.aboutMenu, role: 'about' },
@@ -1313,7 +1682,8 @@ async function main(): Promise<void> {
     { type: 'separator' },
     ...hideCommands,
     { role: 'quit', ...(darwin ? { label: currentDesktopLocale().messages.quitApplication }
-      : process.platform === 'win32' ? { label: currentDesktopLocale().messages.exitApplication } : {}) },
+      : process.platform === 'win32' ? { label: currentDesktopLocale().messages.exitApplication }
+      : { label: currentDesktopLocale().messages.quitApplication }) },
   ]
   const devToolsF12Shortcut: MenuItemConstructorOptions = { role: 'toggleDevTools', visible: false, accelerator: 'F12' }
   const windowsDevToolsShortcuts: MenuItemConstructorOptions[] = [
@@ -1321,6 +1691,14 @@ async function main(): Promise<void> {
     devToolsF12Shortcut,
   ]
   const refreshApplicationMenu = (): void => {
+    // Linux draws its own caption menus and window controls inside the page,
+    // so the native menu bar is suppressed entirely: top-level `visible: false`
+    // items still render in the GTK menu bar and would leak hidden DevTools
+    // toggles into the caption.
+    if (process.platform === 'linux') {
+      Menu.setApplicationMenu(null)
+      return
+    }
     Menu.setApplicationMenu(Menu.buildFromTemplate(process.platform === 'win32'
       ? windowsDevToolsShortcuts : [{
         label: darwin ? app.name : currentDesktopLocale().messages.application,
@@ -1329,12 +1707,56 @@ async function main(): Promise<void> {
     tray?.relabel()
   }
   refreshApplicationMenu()
-  const trayIconPath = development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico')
-  if (process.platform === 'win32') {
+  // Native tray reminders: tell the user the app stays resident on startup
+  // and that closing hid it to the tray, whenever the close button hides.
+  const showTrayNotice = (body: string): void => {
+    const iconPath = process.platform === 'win32'
+      ? (development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico'))
+      : (development ? join(app.getAppPath(), 'resources', 'icon-color.png') : join(process.resourcesPath, 'icon-color.png'))
+    try {
+      new Notification({ title: locale.messages.aboutProduct, body, icon: iconPath, silent: true }).show()
+    } catch (error) {
+      console.warn('desktop tray notice: unavailable', error)
+    }
+  }
+  // Tray click: stop the unread blink, reveal the window, and hand the web UI
+  // the unread session so it opens that conversation (or the settings surface
+  // for session-less notices such as credential / remote-access requests).
+  const openFromTray = (): void => {
+    tray?.stopFlash()
+    stopFlashMainWindow()
+    const pending = unreadPending
+    // Directly show and focus the window, bypassing focusPrimaryWindow's
+    // enteredWorkspace guard: a tray click must always reveal the window
+    // so the user can return to a hidden app or act on unread messages.
+    if (mainWindow !== undefined && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    } else {
+      focusPrimaryWindow()
+    }
+    // Pop the first pending session only after the window is confirmed live,
+    // so a destroyed window does not consume a queue entry the user never sees.
+    if (!pending || mainWindow === undefined || mainWindow.isDestroyed()) return
+    const target = unreadSessionQueue.shift()
+    if (unreadSessionQueue.length === 0) unreadPending = false
+    mainWindow.webContents.send(DESKTOP_IPC.notifyAction, target)
+  }
+  // Linux system trays require a raster icon; Windows uses its multi-size ICO.
+  // Linux tray icons: use theme-appropriate transparent PNGs generated from SVG.
+  // Light theme → dark icon (apps/web/public/favicon.svg, black #000)
+  // Dark theme → light icon (apps/web/public/favicon-dark.svg, white #fff)
+  const trayIconPath = process.platform === 'win32'
+    ? (development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico'))
+    : (nativeTheme.shouldUseDarkColors
+      ? (development ? join(app.getAppPath(), 'resources', 'icon-light.png') : join(process.resourcesPath, 'icon-light.png'))
+      : (development ? join(app.getAppPath(), 'resources', 'icon-dark.png') : join(process.resourcesPath, 'icon-dark.png')))
+  if (process.platform === 'win32' || process.platform === 'linux') {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
     try {
       tray = new DesktopTray({ iconPath: trayIconPath, locale: currentDesktopLocale,
-        open: () => { focusPrimaryWindow() }, quit: () => { app.quit() } })
+        open: () => { openFromTray() }, quit: () => { app.quit() } })
     } catch (error) { console.warn('desktop tray: unavailable', error) }
   }
   const backgroundNotice = process.platform === 'win32'
@@ -1354,7 +1776,7 @@ async function main(): Promise<void> {
     ...(process.platform === 'win32' ? { icon: nativeImage.createFromPath(trayIconPath) } : {}),
   })
 
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' || process.platform === 'linux') {
     ipcMain.handle(DESKTOP_IPC.windowsMenu, (event, name: unknown, x: unknown, y: unknown) => {
       assertDesktopSender(event, ['app'])
       if (mainWindow === undefined || event.sender !== mainWindow.webContents
@@ -1387,6 +1809,29 @@ async function main(): Promise<void> {
         Menu.buildFromTemplate(items).popup({ window, x: Math.round(x * zoom), y: Math.round(y * zoom), callback: resolve })
       })
     })
+    if (process.platform === 'linux') {
+      // Linux hides native chrome entirely, so the caption buttons drive the
+      // window state directly through these handlers.
+      ipcMain.handle(DESKTOP_IPC.windowMinimize, (event) => {
+        assertDesktopSender(event, ['app'])
+        if (mainWindow === undefined || event.sender !== mainWindow.webContents
+          || event.senderFrame !== mainWindow.webContents.mainFrame) return
+        mainWindow.minimize()
+      })
+      ipcMain.handle(DESKTOP_IPC.windowToggleMaximize, (event) => {
+        assertDesktopSender(event, ['app'])
+        if (mainWindow === undefined || event.sender !== mainWindow.webContents
+          || event.senderFrame !== mainWindow.webContents.mainFrame) return
+        if (mainWindow.isMaximized()) mainWindow.unmaximize()
+        else mainWindow.maximize()
+      })
+      ipcMain.handle(DESKTOP_IPC.windowClose, (event) => {
+        assertDesktopSender(event, ['app'])
+        if (mainWindow === undefined || event.sender !== mainWindow.webContents
+          || event.senderFrame !== mainWindow.webContents.mainFrame) return
+        mainWindow.close()
+      })
+    }
     ipcMain.on(DESKTOP_IPC.windowsAppearance, (event, _language: unknown, color: unknown, symbolColor: unknown) => {
       if (mainWindow === undefined || event.sender !== mainWindow.webContents
         || event.senderFrame !== mainWindow.webContents.mainFrame) return
@@ -1414,13 +1859,27 @@ async function main(): Promise<void> {
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
     window.on('focus', automaticCheck)
-    // Closing hides: the page and the Host keep running, and the next show resumes the same document.
+    // Receiving focus clears the urgency hint / taskbar blink so the window
+    // stops demanding attention once the user has seen the pending notices.
+    // The unread session queue is preserved: the sidebar still shows unread
+    // dots, only the blinking attention signal is cleared.
+    window.on('focus', () => { tray?.stopFlash(); stopFlashMainWindow() })
+    // Closing hides by default: the page and the Host keep running, and the next show resumes the same document.
+    // The General settings close-behavior option can turn the close button into a real quit instead.
     window.on('close', (event) => {
       if (quitting || shellInstallerOwnsQuit || sessionEnding) return
       event.preventDefault()
       if (updateDialog.isOpen) { updateDialog.focus(); return }
+      if (desktopSettings.window.closeBehavior === 'quit') {
+        app.quit()
+        return
+      }
       const hide = (): void => {
-        if (!quitting && !shellInstallerOwnsQuit && !sessionEnding && !window.isDestroyed()) hideMainWindow(window)
+        if (!quitting && !shellInstallerOwnsQuit && !sessionEnding && !window.isDestroyed()) {
+          hideMainWindow(window)
+          // Tell the user the window hid to the tray instead of quitting.
+          if (tray !== undefined) showTrayNotice(locale.messages.trayHiddenNotice)
+        }
       }
       if (backgroundNotice === undefined) hide()
       else backgroundNotice.close(hide)
@@ -1606,6 +2065,9 @@ async function main(): Promise<void> {
     quitConfirmation.dispose()
     backgroundNotice?.dispose()
     tray?.dispose()
+    // Close lingering sticky notifications so they do not outlive the process.
+    for (const notification of activeNotifications) { try { notification.close() } catch { /* best effort */ } }
+    activeNotifications.clear()
     stopAccount?.()
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.hide()
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
@@ -1629,6 +2091,8 @@ async function main(): Promise<void> {
       backgroundNotice?.dispose()
       updateJournal?.action('quit-requested')
       tray?.dispose()
+      for (const notification of activeNotifications) { try { notification.close() } catch { /* best effort */ } }
+      activeNotifications.clear()
       updateDialog.dispose()
       mandatoryUI?.dispose()
       // Installation preparation already awaited Platform storage cleanup.

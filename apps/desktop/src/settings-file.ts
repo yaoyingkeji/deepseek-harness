@@ -9,7 +9,7 @@ export const DESKTOP_SETTINGS_VERSION = '1' as const
 
 const preferencesSchema = z.object({
   allowTestAuthPopupWindow: z.boolean(),
-  channel: z.enum(['nightly', 'stable', 'develop']),
+  channel: z.enum(['nightly', 'stable', 'develop', 'branch']),
   channelUnlocked: z.boolean(),
 })
 const documentSchema = z.looseObject({

@@ -4,7 +4,7 @@ import type { FileSaveResult } from '@deepseek-ai/dsh-client-ui-file-actions/typ
 import type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopShortcutInput, ShortcutConfigSnapshot, ShortcutSaveResult } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { DESKTOP_IPC, SCHEME, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
+import { DESKTOP_IPC, SCHEME, type DesktopCloseBehavior, type DesktopNotificationSettings, type DshDesktopProductApi, type DesktopUpdatePresentation } from './ipc.ts'
 import { PLATFORM_IPC } from './platform-ipc.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
 import { syncNativeTheme } from './preload-theme.ts'
@@ -71,7 +71,7 @@ function createProductApi(): DshDesktopProductApi {
       channels: {
         get: () => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelGet) as Promise<DesktopChannelState>,
         set: channel => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelSet, channel) as Promise<DesktopChannelChangeResult>,
-        unlockNightly: () => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelUnlock) as Promise<DesktopChannelChangeResult>,
+        unlockNightly: (select?: boolean) => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelUnlock, select) as Promise<DesktopChannelChangeResult>,
         subscribe(listener) {
           const handle = (_event: Electron.IpcRendererEvent, state: DesktopChannelState): void => { listener(state) }
           ipcRenderer.on(DESKTOP_IPC.updatesChannelChanged, handle)
@@ -86,10 +86,33 @@ function createProductApi(): DshDesktopProductApi {
         return () => { ipcRenderer.off(DESKTOP_IPC.updatesPresentation, handle) }
       },
     },
+    closeBehavior: {
+      get: () => ipcRenderer.invoke(DESKTOP_IPC.windowCloseBehaviorGet) as Promise<DesktopCloseBehavior>,
+      set: behavior => ipcRenderer.invoke(DESKTOP_IPC.windowCloseBehaviorSet, behavior) as Promise<void>,
+    },
+    notify: input => ipcRenderer.invoke(DESKTOP_IPC.notify, input) as Promise<void>,
+    notifyDismiss: (sessionId) => ipcRenderer.invoke(DESKTOP_IPC.notifyDismiss, sessionId) as Promise<void>,
+    notifications: {
+      get: () => ipcRenderer.invoke(DESKTOP_IPC.notificationsGet) as Promise<DesktopNotificationSettings>,
+      set: (category, enabled) => ipcRenderer.invoke(DESKTOP_IPC.notificationsSet, category, enabled) as Promise<void>,
+      reset: () => ipcRenderer.invoke(DESKTOP_IPC.notificationsReset) as Promise<DesktopNotificationSettings>,
+    },
+    setCurrentSession: (sessionId) => ipcRenderer.invoke(DESKTOP_IPC.setCurrentSession, sessionId) as Promise<void>,
+    onNotifyAction(listener) {
+      const handle = (_event: Electron.IpcRendererEvent, sessionId: string | undefined): void => { listener(sessionId) }
+      ipcRenderer.on(DESKTOP_IPC.notifyAction, handle)
+      return () => { ipcRenderer.off(DESKTOP_IPC.notifyAction, handle) }
+    },
   }
 }
 
 if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
+  // Desktop notification click / tray open sends a sessionId the renderer
+  // should navigate to. The renderer never registered onNotifyAction, so we
+  // also dispatch a DOM event the workspace module listens for.
+  ipcRenderer.on(DESKTOP_IPC.notifyAction, (_event, sessionId: string | undefined) => {
+    window.dispatchEvent(new CustomEvent('dsh-desktop:notify-action', { detail: sessionId }))
+  })
   // Chromium commits about:blank without Electron's cancellable navigation events.
   navigation.addEventListener('navigate', (event) => {
     if (new URL(event.destination.url).protocol === 'about:') event.preventDefault()

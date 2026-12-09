@@ -146,3 +146,6 @@ export type { MarkdownMenuTarget } from './markdown/MarkdownDelegate.tsx'
 
 /** Browser plugin body of the `immediately` row, which registers nothing; other bundles require the exports of this module. */
 export function apply(): void {}
+
+export { desktopNotify, desktopNotifyDismiss } from './desktop-notify.ts'
+export type { DesktopNotifyCategory } from './desktop-notify.ts'

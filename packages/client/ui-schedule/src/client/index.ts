@@ -62,6 +62,7 @@ import { TaskManagerIcon } from './TaskManagerIcon.tsx'
 import { sessionLinkState } from './session-link.ts'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type ScheduleCatalogKey } from './locales.ts'
 import { en as managerEn, ja as managerJa, es as managerEs, fr as managerFr, de as managerDe, ru as managerRu, pt as managerPt, zh as managerZh, type TaskManagerKey } from './task-manager-locales.ts'
+import { desktopNotify } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 const MANAGER_NS = 'schedule.manager'
 const PANEL_ID = 'schedules' as MainPanelId
@@ -105,6 +106,18 @@ function inputCorrection(error: RemoteFailure): 'host.notFuture' | 'host.invalid
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-schedule: dictionaries')
+  // Desktop notification when a scheduled reminder fires while the window is
+  // not focused; the task list already covers focused use.
+  ctx.effect(() => ctx.remote.$on('schedule/reminder-delivered', (payload) => {
+    desktopNotify(
+      'schedule',
+      '定时提醒已触发',
+      `${payload.count} 个提醒已送达`,
+      'Reminder delivered',
+      `${payload.count} reminder(s) delivered`,
+      payload.sessionId,
+    )
+  }), 'ui-schedule: desktop notification subscription')
   const managerDictionaries = {
     zh: managerZh,
     en: managerEn,

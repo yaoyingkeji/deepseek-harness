@@ -21,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
+import { desktopNotify } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkspaceNavigationConfig } from '../types.ts'
 import type { RemoteHostFacts } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ISessions, SessionForkError } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -184,6 +185,45 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     },
   })
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-workspace: dictionaries')
+  // Desktop notifications for remote connections, credential expiry, and
+  // session errors while the window is not focused.
+  ctx.effect(() => ctx.remote.$on('connection/remote-requested', (request) => {
+    desktopNotify(
+      'remote',
+      '远程连接请求',
+      `来自 ${request.authority} 的远程连接已被接受`,
+      'Remote connection requested',
+      `A remote connection from ${request.authority} was admitted`,
+    )
+  }), 'ui-workspace: remote connection notification subscription')
+  ctx.effect(() => ctx.remote.$on('deepseek-account/session-expired', () => {
+    desktopNotify(
+      'credential',
+      '账户会话已过期',
+      'DeepSeek 账户凭据已失效，请重新登录',
+      'Account session expired',
+      'DeepSeek account credentials have expired; please sign in again',
+    )
+  }), 'ui-workspace: credential expiry notification subscription')
+  ctx.effect(() => ctx.remote.$on('deepseek-account/model-sign-in-required', () => {
+    desktopNotify(
+      'credential',
+      '需要重新登录',
+      '模型请求需要您重新登录 DeepSeek 账户',
+      'Sign-in required',
+      'A model request requires you to sign in to your DeepSeek account',
+    )
+  }), 'ui-workspace: model sign-in notification subscription')
+  ctx.effect(() => ctx.remote.$on('api-session/error', (sessionId, message) => {
+    desktopNotify(
+      'session',
+      '会话出错',
+      message,
+      'Session error',
+      message,
+      sessionId,
+    )
+  }), 'ui-workspace: session error notification subscription')
   const shortcutControls = createWorkspaceShortcutControls()
 
   const searchSessions: WorkspaceBrowserInjected['searchSessions'] = async (query, signal) => {

@@ -1,0 +1,162 @@
+# 每日检测上游 deepseek-ai/deepseek-harness，有更新则自动镜像：
+#   1) 分支：上游所有分支镜像到本仓库（fork 独有分支、保护名单分支绝不改动）
+#      覆盖前会把旧 head 存到 mirror-backup/<分支> 分支，历史不会丢
+#   2) 标签：补齐并校正上游 tag，绝不删除 fork 独有 tag
+#   3) 发布：按上游重新创建 release，标题/正文/预发布标记原样保留，
+#      正文末尾追加一行记录上游原始发布时间（API 不允许回填 published_at）
+#   4) 附件：上游 release 有附件时一并下载并重新上传
+#
+# 注意：schedule 只在默认分支生效，因此本文件必须位于默认分支
+# （当前为 linux-custom-titlebar）。
+name: 镜像上游
+
+on:
+  schedule:
+    # 每天 UTC 19:17（北京时间 03:17）检测一次
+    - cron: '17 19 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只检测不写入（dry-run）'
+        type: boolean
+        default: false
+      force:
+        description: '忽略“无更新”判断，强制跑一遍'
+        type: boolean
+        default: false
+      mirror_branches:
+        description: '镜像上游分支（fork 独有分支不受影响）'
+        type: boolean
+        default: true
+      mirror_tags:
+        description: '镜像上游标签'
+        type: boolean
+        default: true
+      mirror_releases:
+        description: '镜像上游发布'
+        type: boolean
+        default: true
+      mirror_assets:
+        description: '镜像发布附件'
+        type: boolean
+        default: true
+      adopt_existing:
+        description: '给历史镜像 Release 补 footer（会修改正文）'
+        type: boolean
+        default: false
+      allow_diverged:
+        description: '允许覆盖同名但已分叉的分支（会先备份）'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: mirror-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: deepseek-ai/deepseek-harness
+  TARGET_REPO: ${{ github.repository }}
+  # 这些分支即使上游未来出现同名分支也绝不动
+  PROTECTED_BRANCHES: linux-custom-titlebar,linux-package-official,fix/linux-sharp-sigsegv-v2
+  # fork 自有标签模式，绝不覆盖或删除
+  PROTECTED_TAG_PATTERNS: linux-*,v*-linux-x64*,dsh-v*-Linux,untagged-*
+  BACKUP_PREFIX: mirror-backup
+  MAX_ASSET_BYTES: '2147483648'
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # 工作目录放在 runner 本地磁盘（绝不用 /tmp，避免小分区被写满）
+      MIRROR_WORKDIR: ${{ github.workspace }}/../mirror-work
+      # 记录本次暂停的 workflow，任务被取消时兜底恢复
+      DISABLED_WORKFLOW_FILE: ${{ github.workspace }}/../disabled-workflows.txt
+    steps:
+      - name: Checkout default branch
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up deploy key
+        env:
+          MIRROR_SSH_KEY: ${{ secrets.MIRROR_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$MIRROR_SSH_KEY" > ~/.ssh/mirror_deploy_key
+          chmod 600 ~/.ssh/mirror_deploy_key
+          {
+            echo "GIT_SSH_COMMAND=ssh -i $HOME/.ssh/mirror_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+          } >> "$GITHUB_ENV"
+
+      - name: Resolve options
+        id: opt
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_DRY: ${{ inputs.dry_run }}
+          IN_FORCE: ${{ inputs.force }}
+          IN_BR: ${{ inputs.mirror_branches }}
+          IN_TAGS: ${{ inputs.mirror_tags }}
+          IN_REL: ${{ inputs.mirror_releases }}
+          IN_ASSETS: ${{ inputs.mirror_assets }}
+          IN_ADOPT: ${{ inputs.adopt_existing }}
+          IN_DIVERGED: ${{ inputs.allow_diverged }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            {
+              echo "DRY_RUN=${IN_DRY:-false}"
+              echo "FORCE_RUN=${IN_FORCE:-false}"
+              echo "MIRROR_BRANCHES=${IN_BR:-true}"
+              echo "MIRROR_TAGS=${IN_TAGS:-true}"
+              echo "MIRROR_RELEASES=${IN_REL:-true}"
+              echo "MIRROR_ASSETS=${IN_ASSETS:-true}"
+              echo "ADOPT_EXISTING=${IN_ADOPT:-false}"
+              echo "ALLOW_DIVERGED=${IN_DIVERGED:-true}"
+            } >> "$GITHUB_ENV"
+          else
+            {
+              echo "DRY_RUN=false"
+              echo "FORCE_RUN=false"
+              echo "MIRROR_BRANCHES=true"
+              echo "MIRROR_TAGS=true"
+              echo "MIRROR_RELEASES=true"
+              echo "MIRROR_ASSETS=true"
+              echo "ADOPT_EXISTING=false"
+              echo "ALLOW_DIVERGED=true"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Detect and mirror
+        env:
+          # 读 API（发布/附件）用 GITHUB_TOKEN；ref 通过 SSH deploy key 推送，
+          # 因为 GitHub 不允许 Actions 自带 token 推送含 .github/workflows 改动的提交。
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONUNBUFFERED: '1'
+        run: python3 .github/scripts/mirror_upstream.py
+
+      - name: Re-enable workflows (safety net)
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -f "$DISABLED_WORKFLOW_FILE" ] || exit 0
+          while read -r id; do
+            [ -n "$id" ] || continue
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$id/enable" --silent || true
+          done < "$DISABLED_WORKFLOW_FILE"
+          rm -f "$DISABLED_WORKFLOW_FILE"
+
+      - name: Show disk after
+        if: always()
+        run: |
+          df -h "$MIRROR_WORKDIR" 2>/dev/null || df -h /
+          du -sh "$MIRROR_WORKDIR" 2>/dev/null || true

@@ -366,7 +366,7 @@ describe('current version', () => {
 
     for (let i = 0; i < 5; i++) fireEvent.click(versionRow)
     expect(screen.getByRole('dialog', { name: en['desktop.channel.unlock.title'] })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to nightly' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock' }))
     await waitFor(() => { expect(unlock).toHaveBeenCalledOnce() })
     expect(screen.queryByRole('dialog', { name: en['desktop.channel.unlock.title'] })).toBeNull()
     expect(screen.getByRole('button', { name: 'Update channel' }).textContent).toBe('Nightly')

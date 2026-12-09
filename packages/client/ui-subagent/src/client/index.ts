@@ -2,6 +2,8 @@
 import { createElement, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
+// Type-only: pulls the `subagent/finished` Cordis event declaration so ctx.remote.$on sees it.
+import type {} from '@deepseek-ai/dsh-subagent'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { IconAgentPresetOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -22,6 +24,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { en, ja, es, fr, de, ru, pt, NS, zh, type SubagentKey } from './locales.ts'
+import { desktopNotify } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -42,7 +45,7 @@ export type {
  * `useSessionStatus` hook the lineage header and the Session panel entries render with, so the plugin unloads and
  * reloads with it.
  */
-export const inject = ['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'uiSession', 'uiSession.sessionStatus']
+export const inject = ['sessions', 'uiWorkspace', 'slots', 'locale', 'sidebarRight', 'remote', 'uiSession', 'uiSession.sessionStatus']
 
 /** Claim the composer when the child mode does not allow follow-ups. */
 function selectReadOnlySubagent(owner: ComposerChainProps): SubagentReadOnlyMatch | null {
@@ -66,6 +69,40 @@ function SubagentActivityIcon(): ReactNode {
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-subagent: dictionaries')
+  // Desktop notification when a subagent run finishes while the window is not
+  // focused; the subagent catalog already covers focused use.
+  let mergeTimer: ReturnType<typeof setTimeout> | undefined
+  let mergeFailed = false
+  let mergeCount = 0
+  let mergeSessionId: string | undefined
+  ctx.effect(() => ctx.remote.$on('subagent/finished', (info) => {
+    if (info.stopReason === 'error') mergeFailed = true
+    mergeCount += 1
+    mergeSessionId = info.parentSessionId
+    if (mergeTimer !== undefined) return
+    const flush = (): void => {
+      mergeTimer = undefined
+      const failed = mergeFailed
+      const count = mergeCount
+      const sessionId = mergeSessionId
+      mergeFailed = false
+      mergeCount = 0
+      mergeSessionId = undefined
+      desktopNotify(
+        'subagent',
+        failed ? '子代理运行失败' : '子代理已完成',
+        count > 1
+          ? `${count} 个子代理${failed ? '部分运行出错' : '已完成任务'}`
+          : `子代理${failed ? '运行出错' : '已完成任务'}`,
+        failed ? 'Subagent failed' : 'Subagent finished',
+        count > 1
+          ? `${count} subagents ${failed ? 'encountered errors' : 'completed their tasks'}`
+          : `subagent ${failed ? 'encountered an error' : 'completed its task'}`,
+        sessionId,
+      )
+    }
+    mergeTimer = setTimeout(flush, 30_000)
+  }), 'ui-subagent: desktop notification subscription')
   const t = ctx.locale.bind(NS)
   // The Session panel provides the service; the entries below do not wait for it.
   ctx.inject(['sessionActivities'], (scope) => {

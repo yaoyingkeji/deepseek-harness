@@ -6,7 +6,7 @@ import type { DesktopUpdateChannel } from './update-channel.ts'
 /** Config generation reported on feed metadata requests; 0 denotes missing, unmigrated, or suspended settings. */
 export type DesktopUpdateConfigVersion = '0' | typeof DESKTOP_SETTINGS_VERSION
 
-/** Invalid explicit fields suspend ordinary updates; only an unlocked installation may select nightly. */
+/** Invalid explicit fields suspend ordinary updates; an unlocked installation may select nightly, and all other selections resolve to the installation default. */
 export type DesktopUpdateSettingsResult =
   | {
     kind: 'ready'
@@ -25,7 +25,7 @@ export class DesktopUpdateSettings {
    * @param userData - Electron userData, independent of Host and DSH_HOME.
    * @param defaultChannel - Public channel used when the settings contain no selection.
    */
-  constructor(userData: string, private readonly defaultChannel: 'stable' | 'develop' = 'stable') {
+  constructor(userData: string, private readonly defaultChannel: 'stable' | 'develop' | 'branch' = 'stable') {
     this.file = new DesktopSettingsFile(userData)
     this.path = this.file.path
   }
@@ -43,7 +43,7 @@ export class DesktopUpdateSettings {
       && result.fields.channelUnlocked.kind === 'valid'
       && result.fields.channelUnlocked.value
     const selected = result.fields.channel.kind === 'valid' ? result.fields.channel.value : this.defaultChannel
-    const channel: DesktopUpdateChannel = selected === 'nightly' && !unlocked ? 'stable' : selected
+    const channel: DesktopUpdateChannel = selected === 'nightly' && !unlocked ? this.defaultChannel : selected
     return { kind: 'ready', channel, unlocked, configVersion }
   }
 
@@ -66,6 +66,28 @@ export class DesktopUpdateSettings {
       }
       try { appendFileSync(`${this.path}.save.jsonl`, `${JSON.stringify(entry)}\n`, { mode: 0o600, flush: true }) } catch (logError) {
         console.error('desktop settings: could not persist save warning', entry, logError)
+      }
+      if (error.problem.effect !== 'written') throw error
+    }
+  }
+
+
+  /**
+   * Unlock channel settings without changing the active feed; only `channelUnlocked` is persisted.
+   * @returns After a confirmed write, including logged lock-release failures.
+   */
+  async unlock(): Promise<void> {
+    try { await this.file.saveUpdates({ channelUnlocked: true }) } catch (error) {
+      if (!(error instanceof DesktopSettingsFileError) || error.problem.kind !== 'write') throw error
+      const entry = {
+        time: new Date().toISOString(),
+        event: 'settings-unlock-failed',
+        effect: error.problem.effect,
+        path: this.path,
+        reason: error.cause instanceof Error ? error.cause.message : String(error.cause),
+      }
+      try { appendFileSync(`${this.path}.save.jsonl`, `${JSON.stringify(entry)}\n`, { mode: 0o600, flush: true }) } catch (logError) {
+        console.error('desktop settings: could not persist unlock warning', entry, logError)
       }
       if (error.problem.effect !== 'written') throw error
     }

@@ -99,7 +99,7 @@ function setPageUrl(url: string): void {
 
 describe('ui-settings-general apply', () => {
   it('declares the services it uses', () => {
-    expect(inject).toEqual(['slots', 'locale', 'connection', 'remote', 'remote.settings', 'configForms', 'shortcuts', 'modules', 'remoteAccess'])
+    expect(inject).toEqual(['slots', 'locale', 'connection', 'remote', 'remote.settings', 'configForms', 'shortcuts', 'modules', 'remoteAccess', 'sessions'])
   })
 
   it('fills the five seats of the shell it declares, with the locale-following General label', async ({ mock, start }) => {
@@ -116,7 +116,9 @@ describe('ui-settings-general apply', () => {
     expect(c.ctx.slots.entries('settings.general.group.display.item').filter(row => row.locale === NS).map(row => row.options.id)).toEqual(['developer-tools'])
     const updatesRows = c.ctx.slots.entries('settings.general.group.updates.item').filter(row => row.locale === NS)
     expect(updatesRows.map(row => row.options.id)).toEqual(['current-version'])
-    expect(updatesRows[0]!.inject!().unlock).toBeUndefined()
+    expect(updatesRows[0]!.inject!().unlock).toBeDefined()
+    expect(c.ctx.slots.entries('settings.general.group.interaction.item').filter(row => row.locale === NS).map(row => row.options.id)).toEqual(['close-behavior'])
+    expect(c.ctx.slots.entries('settings.general.group.notifications.item').filter(row => row.locale === NS).map(row => row.options.id)).toEqual(['desktop-notifications'])
     expect(c.ctx.slots.entries('settings.onboarding').filter(row => row.locale === NS)).toEqual([])
     const developer = developerToolsRowOf(c)
     expect(developer.hooks.developerTools).toBe(c.ctx.configForms.developerTools.enabled)
@@ -226,8 +228,15 @@ describe('ui-settings-general apply', () => {
       state = { ...state, channel, unlocked: true }
       return { kind: 'applied' as const, state }
     })
-    const channels: DesktopChannelBridge = { get: async () => state, set: save, unlockNightly: () => save('nightly'),
-      subscribe: () => unsubscribe }
+    const unlockNightly = vi.fn(async (select = true) => {
+      if (select === false) {
+        state = { ...state, unlocked: true }
+        return { kind: 'unchanged' as const, state }
+      }
+      state = { ...state, channel: 'nightly', unlocked: true }
+      return { kind: 'applied' as const, state }
+    })
+    const channels: DesktopChannelBridge = { get: async () => state, set: save, unlockNightly, subscribe: () => unsubscribe }
     const open = vi.fn(async () => {})
     vi.stubGlobal('dshDesktop', { protocolVersion: 1, updates: { channels,
       status: async () => ({ phase: 'idle' }), open, subscribe: () => () => {} } })
@@ -240,7 +249,8 @@ describe('ui-settings-general apply', () => {
     expect(versionHooks.channel).toBeDefined()
     expect(unlock).toBeDefined()
     await unlock!()
-    expect(save).toHaveBeenCalledWith('nightly')
+    expect(unlockNightly).toHaveBeenCalledOnce()
+    expect(save).not.toHaveBeenCalled()
     const row = c.ctx.slots.entries('settings.general.group.updates.item').find(row => row.options.id === 'desktop-update-channel')!
     expect(row.options.order).toBe(100)
     expect(c.ctx.slots.entries('shell.overlay').some(entry => entry.options.id === 'desktop-channel-toast')).toBe(true)
@@ -397,7 +407,7 @@ describe('ui-settings-general apply', () => {
     await c.flush()
     for (const [name] of SEATS) expect(ownEntries(c, name)).toHaveLength(0)
     expect(c.ctx.slots.entries('settings.general.group')).toEqual([])
-    for (const name of ['settings.general.item', 'settings.general.group', 'settings.general.group.display.item', 'settings.general.group.updates.item'] as const) {
+    for (const name of ['settings.general.item', 'settings.general.group', 'settings.general.group.display.item', 'settings.general.group.updates.item', 'settings.general.group.interaction.item', 'settings.general.group.notifications.item'] as const) {
       expect(c.ctx.slots.spec(name)).toBeUndefined()
     }
   })

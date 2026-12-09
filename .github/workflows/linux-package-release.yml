@@ -1,0 +1,516 @@
+# 构建 DeepSeek Harness 桌面版 Linux x64 包（AppImage + deb）并发布 GitHub Release。
+# 仅构建并发布 linux-custom-titlebar（Linux桌面版）的 Linux x64 包。
+# 文件名含分支标识以区分，发布说明中英双语。
+name: Linux x64 打包与发布 (AppImage + deb)
+
+on:
+  # 推送到以下任一分支时自动构建并发布。
+  push:
+    branches:
+      - linux-custom-titlebar
+    paths-ignore:
+      - 'README.md'
+      - 'README.zh.md'
+      - 'docs/**'
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: '构建分支：仅支持 linux-custom-titlebar（Linux桌面版）。留空则使用当前触发分支。'
+        type: string
+        default: ''
+        required: false
+      publish:
+        description: '发布 GitHub Release 并上传制品'
+        type: boolean
+        default: true
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-x64-package-${{ github.event.inputs.branch || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  PRIMARY_NODE_VERSION: '24'
+  DSH_TELEMETRY_DISABLED: '1'
+  # workflow_dispatch 使用输入分支；push 事件使用被推送的分支名。
+  BUILD_BRANCH: ${{ github.event.inputs.branch || github.ref_name }}
+
+jobs:
+  package:
+    if: github.ref_name != 'linux-package-official' && github.event.inputs.branch != 'linux-package-official'
+    name: 构建 ${{ github.event.inputs.branch || github.ref_name }} · AppImage + deb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.BUILD_BRANCH }}
+          fetch-depth: 0
+          persist-credentials: false
+          clean: true
+
+      - name: 识别分支类型与产品名称
+        id: branch
+        run: |
+          BRANCH="${BUILD_BRANCH}"
+          if [ "$BRANCH" != "linux-custom-titlebar" ]; then
+            echo "unsupported build branch: $BRANCH" >&2
+            exit 1
+          fi
+          echo "slug=custom" >> "$GITHUB_OUTPUT"
+          echo "name_suffix=Linux桌面版" >> "$GITHUB_OUTPUT"
+
+      - name: 配置缓存目录
+        run: |
+          echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache" >> "$GITHUB_ENV"
+          echo "npm_config_devdir=${{ runner.temp }}/node-gyp" >> "$GITHUB_ENV"
+          echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: ${{ env.PRIMARY_NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: 配置 pnpm store
+        id: pnpm-store
+        run: |
+          store_root="$HOME/.local/share/pnpm/store"
+          echo "PNPM_CONFIG_STORE_DIR=$store_root" >> "$GITHUB_ENV"
+          store_path=$(PNPM_CONFIG_STORE_DIR="$store_root" pnpm store path --silent)
+          echo "path=$store_path" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-
+
+      - name: 安装依赖（不变更 lockfile）
+        run: pnpm install --frozen-lockfile
+
+      - name: 构建官方 workspace
+        run: pnpm run build:official
+
+      - name: 确定版本号
+        id: version
+        run: |
+          PRODUCT_V=$(node -p "require('./apps/desktop/package.json').version")
+          DATE=$(date -u +%Y%m%d)
+          # 构建版本号 = 产品版本 + 日期 + run号，semver 下大于原版本，确保热更新能检测到新构建
+          BUILD_V="${PRODUCT_V}.${DATE}.${{ github.run_number }}"
+          echo "version=$BUILD_V" >> "$GITHUB_OUTPUT"
+          echo "version=$BUILD_V"
+          echo "DSH_DESKTOP_BUILD_VERSION=$BUILD_V" >> "$GITHUB_ENV"
+
+      - name: 打包 Linux AppImage + deb
+        run: bash package-linux.sh
+
+      - name: 计算 SHA256SUMS
+        run: |
+          cd apps/desktop/.desktop-build/targets/linux-x64/artifacts
+          sha256sum *.AppImage *.deb > "SHA256SUMS.${{ steps.branch.outputs.slug }}-${{ steps.version.outputs.version }}"
+
+      - name: 上传构建制品
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: linux-x64-${{ steps.branch.outputs.slug }}-${{ steps.version.outputs.version }}
+          path: |
+            apps/desktop/.desktop-build/targets/linux-x64/artifacts/*.AppImage
+            apps/desktop/.desktop-build/targets/linux-x64/artifacts/*.deb
+            apps/desktop/.desktop-build/targets/linux-x64/artifacts/*.yml
+            apps/desktop/.desktop-build/targets/linux-x64/artifacts/SHA256SUMS.*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 发布 GitHub Release（${{ steps.branch.outputs.name_suffix }}）
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          DEB_VERSION="${VERSION//-/.}"
+          ARTIFACTS="apps/desktop/.desktop-build/targets/linux-x64/artifacts"
+          TAG="dsh-v${VERSION}-Linux"
+
+          NOTES=$(cat <<'NOTES_EOF'
+          ## 中文
+
+          本 Release 由 GitHub Actions 在 **ubuntu-24.04** 云端自动构建，源码来自 `linux-custom-titlebar` 分支。
+
+          ### 分支说明
+
+          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `841f76d3` 的功能与历史；回归验证待重新构建后进行，其他 Linux 系统需自行测试。
+
+          > Linux 打包层显式关闭仅支持 macOS/Windows 的上游强制更新策略，不修改上游运行时策略。
+
+          > 仓库地址：[yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness)（分支 `linux-custom-titlebar`）
+
+          #### 定制功能
+
+          1. **自定义标题栏** —「应用 / 编辑」菜单内嵌进标题栏，与 Windows 版体验一致，节约屏幕高度
+          2. **去除原生菜单栏** — 抑制 GTK 菜单栏泄漏的调试项，界面更干净
+          3. **系统托盘** — 关闭后驻留托盘，托盘图标可快速「显示窗口 / 退出」；收到通知时托盘图标闪烁（可开关）
+          4. **关闭行为可配置** — 通用设置可选「隐藏到托盘（默认）」或「退出应用」
+          5. **桌面通知** — 以下 10 类场景弹出原生通知，每类可独立开关：
+             - 审核请求（工具授权时提醒）
+             - 模型提问（提问或评审计划时提醒）
+             - 后台任务（完成或失败时提醒）
+             - 子代理结束
+             - 凭证需要（需登录时提醒）
+             - 远程接入（外部连接请求时提醒）
+             - 新会话（含远程接入）
+             - 插件操作（安装完成或失败时提醒）
+             - 定时提醒（调度任务到期时提醒）
+             - Goal 状态（完成或阻塞时提醒）
+             另有「聚焦时不弹出」「非当前会话不弹出」「托盘图标闪烁」三个全局开关
+          6. **自动更新与更新渠道** — 应用内「检查更新」默认指向 `linux-latest` 自动更新源（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。渠道设置默认隐藏，连点「当前版本」5 次确认后解锁。仅 Linux 构建的 nightly/stable 渠道在无新版本时回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载；macOS/Windows 保持上游检查语义
+          7. **deb 安装包** — 除 AppImage 外同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统
+          8. **原生 Office 引擎** — 内置官方 [`@deepseek-ai/libreoffice-kit@0.2.4`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.4?activeTab=readme) 原生引擎（Linux 使用 `linux-x64-glibc`），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换，无需额外安装 LibreOffice；缺失原生引擎时直接报错，不再回退 WASM
+
+          #### 界面截图
+
+          | 欢迎界面 | 主界面（自定义标题栏） |
+          | :---: | :---: |
+          | ![欢迎界面](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-01-welcome.png) | ![主界面](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-02-main-window.png) |
+
+          | 「应用」菜单 | 菜单展开效果 |
+          | :---: | :---: |
+          | ![应用菜单](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-03-app-menu.png) | ![菜单展开效果](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-04-menu-open.png) |
+
+          | 桌面通知设置 | 托盘闪烁与桌面通知 |
+          | :---: | :---: |
+          | ![桌面通知设置](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-05-settings.png) | ![托盘闪烁与桌面通知](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-06-tray-flash.gif) |
+
+          | 历史验证截图：原生引擎 libreoffice-kit-linux-x64（1） | 历史验证截图：原生引擎 libreoffice-kit-linux-x64（2） |
+          | :---: | :---: |
+          | ![测试原生引擎1](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-07-native-engine-test-1.png) | ![测试原生引擎2](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-08-native-engine-test-2.png) |
+
+          | 系统资源占用 |
+          | :---: |
+          | ![系统资源占用](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-09-system-resource.png) |
+
+          #### 自动构建说明
+
+          本分支每次推送代码即自动触发云端构建（README / docs 变更除外），构建成功后同时执行：
+
+          - 发布版本化 Release（本页面）
+          - 刷新 `linux-latest` 自动更新源
+
+          ### 制品
+
+          | 制品 | 类型 | 说明 |
+          |------|------|------|
+          | `deepseek-harness-__VERSION__-linux-x64.AppImage` | AppImage | 免安装，添加执行权限即可运行 |
+          | `deepseek-harness___DEB_VERSION___amd64.deb` | deb | Debian / Ubuntu 系统安装包 |
+          | `SHA256SUMS.custom-__VERSION__` | 校验文件 | 下载后请核对哈希值，确保文件完整 |
+
+          ### 安装
+
+          ```bash
+          # AppImage
+          chmod +x deepseek-harness-__VERSION__-linux-x64.AppImage
+          ./deepseek-harness-__VERSION__-linux-x64.AppImage
+
+          # deb
+          sudo dpkg -i deepseek-harness___DEB_VERSION___amd64.deb
+          ```
+
+          ### 构建信息
+
+          - 版本号：__VERSION__
+          - 分支：`linux-custom-titlebar`（Linux桌面版）
+          - 构建触发：代码推送自动构建并发布
+          - 构建环境：GitHub Actions · ubuntu-24.04
+
+          ---
+
+          ## English
+
+          This release is built automatically by GitHub Actions on a **ubuntu-24.04** runner from the `linux-custom-titlebar` branch.
+
+          ### Branch Description
+
+          An **optimized fork** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) for the **Deepin v25 desktop**, including upstream `841f76d3` features and history; regression verification is pending a rebuild. Other Linux distributions require self-testing.
+
+          > Linux packaging explicitly opts out of the upstream mandatory update policy, which supports only macOS/Windows; upstream runtime policy is unchanged.
+
+          > Repository: [yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness) (branch `linux-custom-titlebar`)
+
+          #### Custom Features
+
+          1. **Custom title bar** — App and Edit menu embedded in the title bar, matching the Windows experience and saving screen real estate
+          2. **No native menu bar** — Suppresses leftover GTK menu bar leak from debug builds for a cleaner look
+          3. **System tray** — App stays in the tray after closing; tray icon offers quick "Show Window / Quit"; icon flashes on notification (toggleable)
+          4. **Configurable close behavior** — General settings toggle: "Hide to tray" (default) or "Quit application"
+          5. **Desktop notifications** — Native notifications for 10 event categories, each independently toggleable:
+             - Approval requests (tool authorization)
+             - Model questions (questions or plan reviews)
+             - Background jobs (finished or failed)
+             - Subagent finished
+             - Credentials needed (sign-in required)
+             - Remote access (external connection requests)
+             - New session (including remote sessions)
+             - Plugin operations (install finished or failed)
+             - Schedule reminders (scheduled task due)
+             - Goal status (completed or blocked)
+             Plus three global toggles: "Show while focused", "Non-current session", and "Tray icon flash"
+          6. **Auto-update & update channels** — In-app "Check for Updates" defaults to the `linux-latest` auto-update feed (Yaoying Feed); AppImage auto-downloads and installs. Three update channels available: Stable, Development, and Yaoying Feed (branch, default — checks only this feed, no upstream fallback). The channel selector is hidden until unlocked by clicking the current version 5 times. On Linux builds only, nightly/stable falls back to upstream releases (stable + prerelease dual-channel) when no newer version is found and prompts the user to download from GitHub if upstream has a newer release; macOS/Windows keep upstream check semantics
+          7. **deb package** — In addition to AppImage, a `.deb` package is built for `dpkg -i` installation on Debian / Ubuntu / Deepin and other dpkg-based systems
+          8. **Native Office engine** — Bundles the official [`@deepseek-ai/libreoffice-kit@0.2.4`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.4?activeTab=readme) native engine (`linux-x64-glibc` on Linux) for high-fidelity conversion of Office documents (DOCX / XLSX / PPTX → PDF, etc.) — no external LibreOffice installation required. A missing native engine is an error; there is no WASM fallback
+
+          #### Screenshots
+
+          | Welcome | Main Window (Custom Title Bar) |
+          | :---: | :---: |
+          | ![Welcome](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-01-welcome.png) | ![Main Window](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-02-main-window.png) |
+
+          | App Menu | Menu Expanded |
+          | :---: | :---: |
+          | ![App Menu](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-03-app-menu.png) | ![Menu Expanded](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-04-menu-open.png) |
+
+          | Notification Settings | Tray Flash & Desktop Notifications |
+          | :---: | :---: |
+          | ![Notification Settings](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-05-settings.png) | ![Tray Flash & Desktop Notifications](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-06-tray-flash.gif) |
+
+          | Native Engine Test (1) | Native Engine Test (2) |
+          | :---: | :---: |
+          | ![Native Engine Test 1](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-07-native-engine-test-1.png) | ![Native Engine Test 2](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-08-native-engine-test-2.png) |
+
+          | System Resource Usage |
+          | :---: |
+          | ![System Resource Usage](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-09-system-resource.png) |
+
+          #### Automatic Builds
+
+          Every push to this branch (except README / docs) triggers a cloud build, which upon success:
+
+          - Publishes a versioned Release (this page)
+          - Refreshes the `linux-latest` auto-update feed
+
+          ### Artifacts
+
+          | Artifact | Type | Description |
+          |----------|------|-------------|
+          | `deepseek-harness-__VERSION__-linux-x64.AppImage` | AppImage | Portable — make executable and run |
+          | `deepseek-harness___DEB_VERSION___amd64.deb` | deb | Debian / Ubuntu system package |
+          | `SHA256SUMS.custom-__VERSION__` | Checksums | Verify file integrity after download |
+
+          ### Installation
+
+          ```bash
+          # AppImage
+          chmod +x deepseek-harness-__VERSION__-linux-x64.AppImage
+          ./deepseek-harness-__VERSION__-linux-x64.AppImage
+
+          # deb
+          sudo dpkg -i deepseek-harness___DEB_VERSION___amd64.deb
+          ```
+
+          ### Build Info
+
+          - Version: __VERSION__
+          - Branch: `linux-custom-titlebar` (Linux Desktop Edition)
+          - Trigger: automatic on push
+          - Runner: GitHub Actions · ubuntu-24.04
+
+          ---
+
+          源码 / Source: https://github.com/deepseek-ai/deepseek-harness
+          Fork: https://github.com/yaoyingkeji/deepseek-harness
+          NOTES_EOF
+          )
+          NOTES="${NOTES//__DEB_VERSION__/$DEB_VERSION}"
+          NOTES="${NOTES//__VERSION__/$VERSION}"
+
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" \
+            "$ARTIFACTS"/*.AppImage \
+            "$ARTIFACTS"/*.deb \
+            "$ARTIFACTS"/SHA256SUMS.* \
+            "$ARTIFACTS"/*.yml \
+            --repo "${{ github.repository }}" \
+            --target "$GITHUB_SHA" \
+            --title "$TAG" \
+            --notes "$NOTES" \
+            --prerelease
+
+      - name: 刷新 linux-latest 自动更新源（仅 Linux桌面版）
+        if: (github.event_name == 'push' || inputs.publish) && env.BUILD_BRANCH == 'linux-custom-titlebar'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          ARTIFACTS="apps/desktop/.desktop-build/targets/linux-x64/artifacts"
+          LATEST_TAG="linux-latest"
+          LATEST_NOTES=$(cat <<'LATEST_EOF'
+          ## 中文
+
+          ### 分支说明
+
+          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `841f76d3` 的功能与历史；回归验证待重新构建后进行，其他 Linux 系统需自行测试。
+
+          > Linux 打包层显式关闭仅支持 macOS/Windows 的上游强制更新策略，不修改上游运行时策略。
+
+          > 仓库地址：[yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness)（分支 `linux-custom-titlebar`）
+
+          1. **自定义标题栏** —「应用 / 编辑」菜单内嵌进标题栏，与 Windows 版体验一致，节约屏幕高度
+          2. **去除原生菜单栏** — 抑制 GTK 菜单栏泄漏的调试项，界面更干净
+          3. **系统托盘** — 关闭后驻留托盘，托盘图标可快速「显示窗口 / 退出」；收到通知时图标闪烁（可开关）
+          4. **关闭行为可配置** — 通用设置可选「隐藏到托盘（默认）」或「退出应用」
+          5. **桌面通知** — 以下 10 类场景弹出原生通知，每类可独立开关，另有三项全局开关：
+             · 审核请求 · 模型提问 · 后台任务 · 子代理结束 · 凭证需要
+             · 远程接入 · 新会话 · 插件操作 · 定时提醒 · Goal 状态
+          6. **自动更新与更新渠道** — 应用内「检查更新」默认指向此 `linux-latest` 自动更新源（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。渠道设置默认隐藏，连点「当前版本」5 次确认后解锁。仅 Linux 构建的 nightly/stable 渠道在无新版本时回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载；macOS/Windows 保持上游检查语义
+          7. **deb 安装包** — 除 AppImage 外同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统
+          8. **原生 Office 引擎** — 内置官方 [`@deepseek-ai/libreoffice-kit@0.2.4`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.4?activeTab=readme) 原生引擎（Linux 使用 `linux-x64-glibc`），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换，无需额外安装 LibreOffice；缺失原生引擎时直接报错，不再回退 WASM
+
+          ### 界面截图
+
+          | 欢迎界面 | 主界面（自定义标题栏） |
+          | :---: | :---: |
+          | ![欢迎界面](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-01-welcome.png) | ![主界面](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-02-main-window.png) |
+
+          | 「应用」菜单 | 菜单展开效果 |
+          | :---: | :---: |
+          | ![应用菜单](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-03-app-menu.png) | ![菜单展开效果](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-04-menu-open.png) |
+
+          | 桌面通知设置 | 托盘闪烁与桌面通知 |
+          | :---: | :---: |
+          | ![桌面通知设置](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-05-settings.png) | ![托盘闪烁与桌面通知](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-06-tray-flash.gif) |
+
+          | 历史验证截图：原生引擎 libreoffice-kit-linux-x64（1） | 历史验证截图：原生引擎 libreoffice-kit-linux-x64（2） |
+          | :---: | :---: |
+          | ![测试原生引擎1](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-07-native-engine-test-1.png) | ![测试原生引擎2](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-08-native-engine-test-2.png) |
+
+          | 系统资源占用 |
+          | :---: |
+          | ![系统资源占用](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-09-system-resource.png) |
+
+          ### 自动更新源
+
+          此 Release 是 DeepSeek Harness Linux x64 **Linux桌面版** 的自动更新源。每次云端构建成功后，GitHub Actions 自动刷新此 Release 至最新版本。应用内「检查更新」即读取此页面的制品元数据判断是否有新版本。
+
+          > 此 Release 每次构建都会重新创建并刷新发布时间，GitHub 会将其标记为 Latest。版本化独立 Release 保持 Pre-release，避免争抢 Latest 标记。Releases 列表顺序由 GitHub 决定，不保证此 Release 显示在最前。
+
+          | 属性 | 值 |
+          |------|-----|
+          | 当前版本 | __VERSION__ |
+          | 来源分支 | `linux-custom-titlebar` |
+          | 构建环境 | GitHub Actions · ubuntu-24.04 |
+          | 更新方式 | 应用内「通用设置 → 检查更新」，AppImage 自动下载安装 |
+
+          版本化独立构建见：[`dsh-v__VERSION__-Linux`](https://github.com/yaoyingkeji/deepseek-harness/releases/tag/dsh-v__VERSION__-Linux)
+
+          仓库浏览与下载：[Releases 页面](https://github.com/yaoyingkeji/deepseek-harness/releases)
+
+          ---
+
+          ## English
+
+          ### Branch Description
+
+          An **optimized fork** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) for the **Deepin v25 desktop**, including upstream `841f76d3` features and history; regression verification is pending a rebuild. Other Linux distributions require self-testing.
+
+          > Linux packaging explicitly opts out of the upstream mandatory update policy, which supports only macOS/Windows; upstream runtime policy is unchanged.
+
+          > Repository: [yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness) (branch `linux-custom-titlebar`)
+
+          1. **Custom title bar** — App and Edit menu embedded in the title bar, matching the Windows experience and saving screen real estate
+          2. **No native menu bar** — Suppresses leftover GTK menu bar leak from debug builds for a cleaner look
+          3. **System tray** — App stays in the tray after closing; tray icon offers quick "Show Window / Quit"; icon flashes on notification (toggleable)
+          4. **Configurable close behavior** — General settings toggle: "Hide to tray" (default) or "Quit application"
+          5. **Desktop notifications** — 10 event categories, each independently toggleable, plus three global toggles:
+             · Approval requests · Model questions · Background jobs · Subagent finished · Credentials needed
+             · Remote access · New session · Plugin operations · Schedule reminders · Goal status
+          6. **Auto-update** — In-app "Check for Updates" points to this `linux-latest` auto-update feed; AppImage auto-downloads and installs
+          7. **Native Office engine** — Bundles the official [`@deepseek-ai/libreoffice-kit@0.2.4`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.4?activeTab=readme) native engine (`linux-x64-glibc` on Linux) for high-fidelity conversion of Office documents (DOCX / XLSX / PPTX → PDF, etc.) — no external LibreOffice installation required. A missing native engine is an error; there is no WASM fallback
+
+          ### Screenshots
+
+          | Welcome | Main Window (Custom Title Bar) |
+          | :---: | :---: |
+          | ![Welcome](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-01-welcome.png) | ![Main Window](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-02-main-window.png) |
+
+          | App Menu | Menu Expanded |
+          | :---: | :---: |
+          | ![App Menu](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-03-app-menu.png) | ![Menu Expanded](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-04-menu-open.png) |
+
+          | Notification Settings | Tray Flash & Desktop Notifications |
+          | :---: | :---: |
+          | ![Notification Settings](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-05-settings.png) | ![Tray Flash & Desktop Notifications](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-06-tray-flash.gif) |
+
+          | Native Engine Test (1) | Native Engine Test (2) |
+          | :---: | :---: |
+          | ![Native Engine Test 1](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-07-native-engine-test-1.png) | ![Native Engine Test 2](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-08-native-engine-test-2.png) |
+
+          | System Resource Usage |
+          | :---: |
+          | ![System Resource Usage](https://github.com/yaoyingkeji/deepseek-harness/raw/linux-custom-titlebar/docs/screenshots/linux-custom-titlebar/screenshot-09-system-resource.png) |
+
+          ### Auto-Update Feed
+
+          This release is the **auto-update feed** for DeepSeek Harness Linux Desktop Edition (Linux x64). After every successful cloud build, GitHub Actions automatically refreshes this release to the latest version. The in-app "Check for Updates" reads artifact metadata from this page to detect new versions.
+
+          > This release is recreated on every build so its publish time is refreshed, and GitHub marks it as Latest. Versioned releases stay marked as pre-releases so they do not compete for the Latest badge. GitHub controls the Releases list order, so this release is not guaranteed to appear first.
+
+          | Property | Value |
+          |----------|-------|
+          | Current Version | __VERSION__ |
+          | Source Branch | `linux-custom-titlebar` |
+          | Runner | GitHub Actions · ubuntu-24.04 |
+          | Update Method | In-app "General Settings → Check for Updates"; AppImage auto-downloads and installs |
+
+          Versioned build: [`dsh-v__VERSION__-Linux`](https://github.com/yaoyingkeji/deepseek-harness/releases/tag/dsh-v__VERSION__-Linux)
+
+          Browse & download: [Releases page](https://github.com/yaoyingkeji/deepseek-harness/releases)
+
+          ---
+
+          源码 / Source: https://github.com/deepseek-ai/deepseek-harness
+          Fork: https://github.com/yaoyingkeji/deepseek-harness
+          LATEST_EOF
+          )
+          LATEST_NOTES="${LATEST_NOTES//__VERSION__/$VERSION}"
+          # Recreate the fixed release on every build. Editing it in place keeps
+          # its original publish date; delete-then-create refreshes the publish
+          # time and keeps linux-latest as the only release marked Latest.
+          # GitHub controls the Releases list order, so this does not guarantee
+          # a top position. Assets are attached atomically by `gh release
+          # create`, so the feed is unavailable only for seconds.
+          gh release delete "$LATEST_TAG" --yes --cleanup-tag --repo "${{ github.repository }}" 2>/dev/null || true
+          gh api "repos/${{ github.repository }}/git/refs/tags/$LATEST_TAG" \
+            --method DELETE >/dev/null 2>&1 || true
+          gh release create "$LATEST_TAG" \
+            "$ARTIFACTS"/*.AppImage \
+            "$ARTIFACTS"/*.deb \
+            "$ARTIFACTS"/SHA256SUMS.* \
+            "$ARTIFACTS"/*.yml \
+            --repo "${{ github.repository }}" \
+            --target "$GITHUB_SHA" \
+            --title "dsh-v${VERSION}-Linux (latest)" \
+            --notes "$LATEST_NOTES" \
+            --latest
+
+
+      - name: 同步 README 状态表
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          BRANCH="${BUILD_BRANCH}"
+          VERSION="${{ steps.version.outputs.version }}"
+          # checkout 使用 persist-credentials: false，这里为状态提交单独配置凭据
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          # 交给 Node 脚本处理 README 状态段，避免 sed 处理多语言表格出错
+          node .github/scripts/sync-readme-status.mjs "$BRANCH" "$VERSION" "${{ steps.branch.outputs.slug }}"
