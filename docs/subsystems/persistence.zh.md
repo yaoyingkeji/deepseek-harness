@@ -4,7 +4,7 @@
 
 事件日志的**持久性 seam**。[session.md](session.zh.md) 描述了内存中的 `Session`：仅追加的 `SessionEvent` 日志即为真源。本页描述如何使该日志持久化：抽象的 `SessionPersistence` 服务、它的提供方模型与随产品交付的 JSONL 后端、flush 检查点、崩溃恢复，以及随日志一同存储的元数据头。日志承载的事件词汇在生成的[持久化日志事件目录](../persistence-catalog.zh.md)中逐项列举。
 
-该 seam 是一个[能力 seam](../../.agents/notes/implemented/architecture/2026-06-13-capability-seams.zh.md)：一个抽象服务（[dsh-session-persistence](../../packages/session/session-persistence)，`ctx.sessionPersistence`）在现有 `SessionEvent` 上暴露 `create`/`open`/`stat`/`list`——**没有平行的持久化事件类型**——其中 `create` 与 `open` 返回逐会话的 `SessionHandle`（`read`/`append`/`flush`/`close`），它承载全部日志访问与单写者所有权。仓库随产品交付 [dsh-session-persistence-jsonl](../../packages/session/session-persistence-jsonl) 作为其 provider；仓库外 provider 可以实现同一服务约定。见[基于句柄的持久化 Agent Note](../../.agents/notes/implemented/architecture/2026-08-27-handle-based-session-persistence.zh.md)与 [session-persistence reference](../../packages/session/session-persistence/README.zh.md)。
+该 seam 是一个[能力 seam](../glossary.zh.md#capability-seam)：一个抽象服务（[dsh-session-persistence](../../packages/session/session-persistence)，`ctx.sessionPersistence`）在现有 `SessionEvent` 上暴露 `create`/`open`/`stat`/`list`——**没有平行的持久化事件类型**——其中 `create` 与 `open` 返回逐会话的 `SessionHandle`（`read`/`append`/`flush`/`close`），它承载全部日志访问与单写者所有权。仓库随产品交付 [dsh-session-persistence-jsonl](../../packages/session/session-persistence-jsonl) 作为其 provider；仓库外 provider 可以实现同一服务约定。见 [session-persistence reference](../../packages/session/session-persistence/README.zh.md)。
 
 ## `SessionHandle`——通向已存储会话的一条打开通道
 
@@ -161,8 +161,8 @@ interface SessionHeader {
    */
   readonly cwd?: string
   /**
-   * Direct creator of a subagent Session, or the source of a side conversation. Ordinary forks omit this field;
-   * historical ordinary forks may retain their source id here. Presence alone
+   * Direct creator of a subagent Session, or the source of a side conversation or of a rewind child. Ordinary
+   * forks omit this field; historical ordinary forks may retain their source id here. Presence alone
    * does not classify a Session as a subagent; use `origin` for that distinction.
    */
   readonly parentSession?: SessionId
@@ -173,8 +173,12 @@ interface SessionHeader {
   readonly isSeeded: boolean
   /**
    * Coarse product classification: `subagent` for a subagent child, `side` for
-   * a side conversation forked from another Session. Absence means an ordinary
-   * Session. This is presentation metadata, not proof that the Session is continuable.
+   * a side conversation forked from another Session, `rewind` for a child that
+   * takes its source's place after a retracted message. Absence means an
+   * ordinary Session. A `rewind` child is listed and used like an ordinary
+   * Session; it names its archived source as `parentSession`, so a reader
+   * follows the lineage back through archived sources. This is presentation
+   * metadata, not proof that the Session is continuable.
    */
   readonly origin?: SessionOrigin
   /**
@@ -209,7 +213,7 @@ Session 数据承载头部、继承切点、事件日志与可写句柄。`Sessi
  */
 interface SessionHeaderMeta {
   readonly cwd?: string
-  /** Direct creator of a subagent Session or source of a side conversation; see {@link SessionHeader.parentSession}. */
+  /** Direct creator of a subagent Session or source of a side conversation or rewind child; see {@link SessionHeader.parentSession}. */
   readonly parentSession?: SessionId
   readonly createdAt?: number
   readonly isSeeded?: boolean
@@ -219,7 +223,7 @@ interface SessionHeaderMeta {
 }
 ```
 
-直接回放使用 `ctx.agents.create({ sessionId, seed, meta })`。fork 则提供 `parentSource: { sessionId, endSeq, events }`、`inheritedEventCount` 和 `meta.isSeeded: true`：父来源指定父会话、不包含末端位置的前缀长度，以及从该长度继续的子会话事件。工厂在子会话存储之前加载并持久保存父前缀；`SessionPersistence.create()` 存储该前缀和子会话后缀后才返回写句柄。只有经 agent-loop 发布的 Session 才遵循实时持久化路径。将持久化 Session 恢复为实时 Agent 使用 `ctx.agents.resume({ resumeSessionId })`。
+直接回放使用 `ctx.agents.create({ sessionId, seed, meta })`。fork 则提供 `seed`、`parentSource: { sessionId, endSeq }`、`inheritedEventCount` 和 `meta.isSeeded: true`：父来源指定父会话，以及 seed 与它共享的前缀的不包含末端位置的长度。`sessionData` provider 校验完整的子日志，并向 `SessionPersistence.create()` 传入 `{ sessionId, endSeq, continuation }` 形式的 `parentSource`，其中 `continuation` 是子会话从 `endSeq` 起的事件。后端等待打开的父写者存储其已接受的事件，以引用或复制的方式从父会话的已存储日志取得前 `endSeq` 个事件，并在存储该前缀和 continuation 后才返回写句柄。只有经 agent-loop 发布的 Session 才遵循实时持久化路径。将持久化 Session 恢复为实时 Agent 使用 `ctx.agents.resume({ resumeSessionId })`。
 
 ## 构造模式与准备所有权
 
@@ -333,20 +337,21 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 
 ### `ctx.deepseekChatImport` — `DeepseekChatImportService`
 
-Serves the owner-only export upload route and the limits the browser checks first.
+Serves the owner-only upload and account import routes and the limits the browser reads first.
 
 ```ts cordis-catalog
 /**
- * Report the limits the browser checks before uploading. Only the owner may
- * import, so every other principal is refused.
+ * Report what the browser reads before it offers an import. Only the owner
+ * may import, so every other principal is refused.
  * @param signal - Client cancellation or Remote withdrawal.
- * @returns the largest accepted archive size.
+ * @returns the largest accepted archive size, the most Sessions one import writes, and whether the Host can import
+ * from the DeepSeek account.
  * @throws {RemoteError} `deepseekChatImport/owner-only` for a caller that is not the owner.
  */
 @Remote limits(signal: AbortSignal): DeepseekChatImportLimits
 ```
 
-Source: [`packages/experimental/deepseek-chat-import/src/index.ts`](../../packages/experimental/deepseek-chat-import/src/index.ts)
+Source: [`packages/account/deepseek-chat-import/src/index.ts`](../../packages/account/deepseek-chat-import/src/index.ts)
 
 <a id="ctxsessionpersistence--sessionpersistence-abstract-seam"></a>
 
@@ -363,15 +368,19 @@ Freshness: once an `append` or `flush` resolves, reads started afterwards on thi
 ```ts cordis-catalog
 /**
  * Create a new stored session and take its write ownership.
- * With `parentSource`, store the complete fork history before resolving; a
- * backend may share the parent's stored prefix or copy it. A failed creation
- * releases acquired write ownership; already committed history remains stored.
+ * With `parentSource`, store the complete fork history before resolving:
+ * the parent's first `endSeq` stored events, shared or copied, then the
+ * continuation. A failed creation releases acquired write ownership; a
+ * failure before commit stores no child, while already committed history
+ * remains stored.
  * @param header - the immutable header (id, version, cwd, lineage) to store.
  * @param options - cancellation, inherited-prefix count, and optional fork source.
  * @returns a `write` handle owned by the caller; close it to release ownership.
  * @throws {SessionAlreadyExistsError} when the id already exists.
- * @throws {SessionPersistenceNotFoundError} when a sharing backend cannot find the fork parent.
- * @throws {HarnessError} with `SESSION_FORK_PREFIX_NOT_PERSISTED` when a sharing backend finds the parent prefix not durable.
+ * @throws {SessionPersistenceNotFoundError} when the fork parent does not exist.
+ * @throws {HarnessError} with `SESSION_FORK_PREFIX_NOT_PERSISTED` when the parent stores fewer than `endSeq` events.
+ * @throws {HarnessError} with `SESSION_FORK_INHERITED_COUNT_MISMATCH`, before the parent is read, when a seeded
+ *   header's inherited count differs from `endSeq`.
  */
 abstract create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle>
 

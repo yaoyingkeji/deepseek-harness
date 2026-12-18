@@ -75,6 +75,7 @@ describe('desktop feed metadata headers', () => {
     expect(resolveDesktopFeedPlatform('darwin')).toBe('desktop-mac')
     expect(resolveDesktopFeedPlatform('win32')).toBe('desktop-win')
     expect(resolveDesktopFeedPlatform('linux')).toBe('desktop-linux')
+    expect(() => resolveDesktopFeedPlatform('freebsd')).toThrow(/unsupported feed platform/u)
     expect(() => resolveDesktopFeedArch('ia32')).toThrow(/unsupported feed architecture ia32/u)
   })
 

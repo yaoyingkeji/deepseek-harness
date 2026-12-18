@@ -6,7 +6,7 @@ import type { DesktopUpdateChannel } from './update-channel.ts'
 /** Config generation reported on feed metadata requests; 0 denotes missing, unmigrated, or suspended settings. */
 export type DesktopUpdateConfigVersion = '0' | typeof DESKTOP_SETTINGS_VERSION
 
-/** Invalid explicit fields suspend ordinary updates; an unlocked installation may select nightly, and all other selections resolve to the installation default. */
+/** Invalid explicit fields suspend ordinary updates; only an unlocked installation may select nightly. */
 export type DesktopUpdateSettingsResult =
   | {
     kind: 'ready'
@@ -25,7 +25,7 @@ export class DesktopUpdateSettings {
    * @param userData - Electron userData, independent of Host and DSH_HOME.
    * @param defaultChannel - Public channel used when the settings contain no selection.
    */
-  constructor(userData: string, private readonly defaultChannel: 'stable' | 'develop' | 'branch' = 'stable') {
+  constructor(userData: string, private readonly defaultChannel: DesktopUpdateChannel = 'stable') {
     this.file = new DesktopSettingsFile(userData)
     this.path = this.file.path
   }
@@ -70,7 +70,6 @@ export class DesktopUpdateSettings {
       if (error.problem.effect !== 'written') throw error
     }
   }
-
 
   /**
    * Unlock channel settings without changing the active feed; only `channelUnlocked` is persisted.

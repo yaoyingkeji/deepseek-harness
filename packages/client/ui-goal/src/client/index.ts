@@ -113,9 +113,9 @@ export function apply(ctx: ClientContext): void {
       const goalActivation = createGoalActivationSource({
         projection: binding.session.projections.faceOf('goal') as HostObservable<GoalProjection | null | undefined>,
         session: binding.session,
-        getGoal: async () => {
+        getGoal: () => {
           if (sessions.binding(sessionId) !== binding) {
-            throw new Error(`ui-goal: session "${sessionId}" is unavailable`)
+            return Promise.reject(new Error(`ui-goal: session "${sessionId}" is unavailable`))
           }
           return sessions.using(sessionId, { source: 'goalActivation' }, async (reference) => {
             const state = reference.binding.session.getSnapshot()

@@ -9,19 +9,27 @@ const native = await vi.hoisted(async () => {
   class FakeTray extends EventEmitter {
     readonly setToolTip = vi.fn()
     readonly setContextMenu = vi.fn()
+    readonly setImage = vi.fn()
     readonly destroy = vi.fn()
     constructor(readonly image: unknown) { super(); trays.push(this) }
   }
   const menus: MenuItemConstructorOptions[][] = []
   return {
     trays, FakeTray, menus,
-    createFromPath: vi.fn((path: string) => ({ path })),
+    createFromPath: vi.fn((path: string) => {
+      const image: Record<string, unknown> = { path, isEmpty: () => false, getSize: () => ({ width: 32, height: 32 }),
+        resize: (size: { width: number; height: number }) => ({ ...image, ...size }),
+        toBitmap: () => new Uint8Array(32 * 32 * 4).fill(255) }
+      return image
+    }),
+    createFromBitmap: vi.fn((bitmap: Uint8Array, size: { width: number; height: number }) => ({ bitmap, ...size, isEmpty: () => false })),
     buildFromTemplate: vi.fn((template: MenuItemConstructorOptions[]) => { menus.push(template); return { template } }),
   }
 })
 vi.mock('electron', () => ({
   Tray: native.FakeTray,
-  nativeImage: { createFromPath: native.createFromPath },
+  nativeImage: { createFromPath: native.createFromPath, createFromBitmap: native.createFromBitmap },
+  nativeTheme: { shouldUseDarkColors: false, on: vi.fn(), off: vi.fn() },
   Menu: { buildFromTemplate: native.buildFromTemplate },
 }))
 
@@ -42,7 +50,7 @@ function labels(menu: MenuItemConstructorOptions[]): (string | undefined)[] {
 it('shows the application icon with its name as the tooltip and an Open / Quit menu', () => {
   const f = setup()
   expect(native.createFromPath).toHaveBeenCalledWith('C:/app/resources/tray.ico')
-  expect(f.native.image).toEqual({ path: 'C:/app/resources/tray.ico' })
+  expect(f.native.image).toMatchObject({ path: 'C:/app/resources/tray.ico' })
   expect(f.native.setToolTip).toHaveBeenCalledWith('DeepSeek Harness')
   expect(labels(native.menus[0]!)).toEqual(['Open DeepSeek Harness', 'separator', 'Quit DeepSeek Harness'])
   expect(f.native.setContextMenu).toHaveBeenCalledWith({ template: native.menus[0] })

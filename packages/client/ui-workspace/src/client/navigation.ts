@@ -656,7 +656,7 @@ function syncDesktopSession(sessionId: SessionId | undefined): void {
   try {
     void (globalThis as typeof globalThis & { dshDesktop?: { setCurrentSession?: (sessionId: string | undefined) => Promise<void> } })
       .dshDesktop?.setCurrentSession?.(sessionId)
-  } catch {
+  } catch (_error) {
     // ignore: desktop session sync must never break navigation
   }
 }

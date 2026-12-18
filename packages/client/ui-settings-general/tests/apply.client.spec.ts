@@ -116,7 +116,7 @@ describe('ui-settings-general apply', () => {
     expect(c.ctx.slots.entries('settings.general.group.display.item').filter(row => row.locale === NS).map(row => row.options.id)).toEqual(['developer-tools'])
     const updatesRows = c.ctx.slots.entries('settings.general.group.updates.item').filter(row => row.locale === NS)
     expect(updatesRows.map(row => row.options.id)).toEqual(['current-version'])
-    expect(updatesRows[0]!.inject!().unlock).toBeDefined()
+    expect(updatesRows[0]!.inject!().unlock).toBeUndefined()
     expect(c.ctx.slots.entries('settings.general.group.interaction.item').filter(row => row.locale === NS).map(row => row.options.id)).toEqual(['close-behavior'])
     expect(c.ctx.slots.entries('settings.general.group.notifications.item').filter(row => row.locale === NS).map(row => row.options.id)).toEqual(['desktop-notifications'])
     expect(c.ctx.slots.entries('settings.onboarding').filter(row => row.locale === NS)).toEqual([])
@@ -137,8 +137,7 @@ describe('ui-settings-general apply', () => {
 
   it('reports a Coding Tools toggle only when a known value changes to the requested one', async ({ mock, start }) => {
     const { c } = await client(mock, start)
-    const track = vi.fn()
-    c.ctx.provide('productAnalytics', { enabled: true, track } as never)
+    const track = vi.spyOn(c.ctx.productAnalytics, 'track')
     const form = c.ctx.configForms.get<{ enabled: boolean }>('ui-settings')
     const snapshot = form.getSnapshot()
     let value: { enabled: boolean } | undefined = { enabled: false }
@@ -255,8 +254,8 @@ describe('ui-settings-general apply', () => {
     expect(row.options.order).toBe(100)
     expect(c.ctx.slots.entries('shell.overlay').some(entry => entry.options.id === 'desktop-channel-toast')).toBe(true)
     const select = row.inject!().select as DesktopChannelRowInjected['select']
-    await select('stable')
-    expect(save).toHaveBeenCalledWith('stable')
+    await select('develop')
+    expect(save).toHaveBeenCalledWith('develop')
     const toast = c.ctx.slots.entries('shell.overlay').find(entry => entry.options.id === 'desktop-channel-toast')!
     const injected = toast.inject!()
     const hooks = injected.hooks as DesktopChannelToastInjected['hooks']
@@ -265,7 +264,7 @@ describe('ui-settings-general apply', () => {
     openConfiguration()
     expect(open).toHaveBeenCalledOnce()
     expect(hooks.channel.getSnapshot().notice?.outcome).toBe('applied')
-    dismiss(2)
+    dismiss(1)
     expect(hooks.channel.getSnapshot().notice).toBeUndefined()
     await c.unload(SELF)
     await c.flush()

@@ -69,14 +69,13 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       const { default: SessionProjectionRegistry } = await import(urls.sessionProjections)
       const { TYPERT } = await import(urls.goalTypert)
       const { default: TypertRegistry } = await import(urls.registryHost)
-      const { createUnpublishedSession, MemorySessionDataService } = await import(urls.agentLoopTestkit)
+      const { createUnpublishedSession, MemorySessionDataService, registerTestAgent } = await import(urls.agentLoopTestkit)
       const { brandString } = await import(urls.brand)
 
       const routes = []
       const credentialRecords = new Map()
       const host = new Context()
-      const fixtures = new Context()
-      await fixtures.plugin(MemorySessionDataService)
+      await host.plugin(MemorySessionDataService)
       host.provide('webServer', {
         register(route) {
           routes.push(route)
@@ -104,7 +103,7 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       host.typert.register(TYPERT)
 
       const makeAgent = async rawId => {
-        const session = await createUnpublishedSession(fixtures, { id: brandString(rawId) })
+        const session = await createUnpublishedSession(host, { id: brandString(rawId) })
         return {
           id: session.id,
           options: {},
@@ -124,8 +123,8 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
       }
       const rootAgent = await makeAgent('built-root-agent')
       const scopedAgent = await makeAgent('built-scoped-agent')
-      host.agents.register(rootAgent)
-      host.agents.register(scopedAgent)
+      await registerTestAgent(host, rootAgent)
+      await registerTestAgent(host, scopedAgent)
 
       const apiRoutes = routes.filter(route => route.path === '/api')
       if (apiRoutes.length !== 1) {
@@ -237,7 +236,6 @@ describe.skipIf(!requiredArtifacts)('Goal Remote built LIB chain', () => {
           else rejectClose(error)
         }))
         await host.fiber.dispose()
-        await fixtures.fiber.dispose()
         console.log(JSON.stringify(result))
       } finally {
         if (previousDocument === undefined) delete globalThis.document

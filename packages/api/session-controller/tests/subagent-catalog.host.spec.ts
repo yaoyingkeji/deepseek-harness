@@ -1,4 +1,4 @@
-import { prepareStoredSession, createLiveSession, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { prepareStoredSession, createLiveSession, provideWorkingDirectoryFixture, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
@@ -152,8 +152,8 @@ describe('SessionController subagent catalog', () => {
       mode: 'one-shot',
       label: 'live worker',
     })
-    const snapshot = vi.spyOn(ctx.sessionProjections, 'snapshot')
-    const hydrate = vi.spyOn(ctx.sessionProjections, 'hydrate')
+    const snapshot = vi.spyOn(ctx.sessionProjections, 'getProjections')
+    const cached = vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache')
 
     const result = await controller.projections({ sessionId: PARENT }, new AbortController().signal)
     expect(result).toMatchObject({ kind: 'sequenced', values: { subagentCatalog: [{
@@ -162,7 +162,7 @@ describe('SessionController subagent catalog', () => {
       label: 'live worker',
     }] } })
     expect(snapshot).toHaveBeenCalledWith(parent)
-    expect(hydrate).not.toHaveBeenCalled()
+    expect(cached).not.toHaveBeenCalled()
   })
 
   it('reports Agent availability through Session summaries independently of projections', async () => {
@@ -173,7 +173,7 @@ describe('SessionController subagent catalog', () => {
     })
     const summaries: boolean[] = []
     ctx.on('api-session/added', (summary) => { summaries.push(summary.agentAvailable) })
-    const dispose = ctx.agents.register({ id: PARENT, session: parent, status: 'idle', ctx } as Agent)
+    const dispose = registerTestAgent(ctx, { id: PARENT, session: parent, status: 'idle', ctx } as Agent)
     await dispose
     expect(summaries).toEqual([true])
     const available = await controller.list({}, new AbortController().signal)
@@ -196,7 +196,7 @@ describe('SessionController subagent catalog', () => {
     const detach = ctx.sessions.enter(session)
     let entered = true
     try {
-      const disposeAgent = ctx.agents.register({ id: session.id, session, status: 'idle', ctx } as Agent)
+      const disposeAgent = registerTestAgent(ctx, { id: session.id, session, status: 'idle', ctx } as Agent)
       await disposeAgent
       const added = vi.fn()
       ctx.on('api-session/added', added)
@@ -220,10 +220,10 @@ describe('SessionController subagent catalog', () => {
     await installSessionReadTestServices(ctx)
     const controller = await createSessionTestController(ctx, defaults)
     const session = await createLiveSession(ctx, { id: PARENT, meta: { cwd: '/workspace' } })
-    const expected = ctx.sessionProjections.snapshot(session)
-    expect(expected.values.subagentCatalog).toBeUndefined()
+    const { asOfSeq, values } = ctx.sessionProjections.getProjections(session)
+    expect(values.subagentCatalog).toBeUndefined()
     await expect(controller.projections({ sessionId: PARENT }, new AbortController().signal))
-      .resolves.toEqual({ kind: 'sequenced', ...expected })
+      .resolves.toEqual({ kind: 'sequenced', asOfSeq, values })
     expect(ctx.agents.get(PARENT)).toBeUndefined()
   })
 
@@ -245,7 +245,7 @@ describe('SessionController subagent catalog', () => {
     const { ctx, controller } = await bench({ stored: false })
     const parent = await createLiveSession(ctx, { id: PARENT, meta: { cwd: '/workspace' } })
     const failure = new Error('projection snapshot failed')
-    const snapshot = vi.spyOn(ctx.sessionProjections, 'snapshot').mockImplementationOnce(() => {
+    const snapshot = vi.spyOn(ctx.sessionProjections, 'getProjections').mockImplementationOnce(() => {
       throw failure
     })
     const stat = vi.spyOn(ctx.sessionPersistence, 'stat')

@@ -6,7 +6,7 @@ import { promisify } from 'node:util'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUnpublishedSession, MemorySessionDataService, unsupportedModel, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createDetachedSession, unsupportedModel, unsupportedInbox, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SandboxProvider from '@deepseek-ai/dsh-sandbox'
 import type { ConfinedArgv, SandboxMode, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -43,9 +43,7 @@ async function stubAgent(ctx: Context, cwd: string, name: string): Promise<Agent
   const scope = ctx.plugin(() => {})
   const id = brandString<SessionId>(name)
   const header: SessionHeader = { version: SESSION_FORMAT_VERSION, id, createdAt: 0, isSeeded: false, cwd }
-  const fixtureCtx = ctx.isolate('sessionData')
-  await fixtureCtx.plugin(MemorySessionDataService)
-  const session = await createUnpublishedSession(fixtureCtx, { id, seed: [], header })
+  const session = await createDetachedSession(ctx, { id, seed: [], header })
   return {
     id, session, options: {}, status: 'idle', ctx: scope.ctx, model: unsupportedModel(),
     inbox: unsupportedInbox(),
@@ -60,14 +58,14 @@ async function stubAgent(ctx: Context, cwd: string, name: string): Promise<Agent
  */
 export async function testAgent(ctx: Context, cwd: string, name = 'worktree-test'): Promise<Agent> {
   const agent = await stubAgent(ctx, cwd, name)
-  void ctx.agents.register(agent)
+  void registerTestAgent(ctx, agent)
   return agent
 }
 
 /** An Agent whose registration and creation listeners have finished, the linked-worktree grant's first read of `cwd` among them. */
 export async function announcedAgent(ctx: Context, cwd: string, name = 'worktree-test'): Promise<Agent> {
   const agent = await stubAgent(ctx, cwd, name)
-  await ctx.agents.register(agent)
+  await registerTestAgent(ctx, agent)
   return agent
 }
 

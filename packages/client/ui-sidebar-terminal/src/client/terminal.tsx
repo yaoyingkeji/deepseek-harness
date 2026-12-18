@@ -11,6 +11,7 @@ import type {} from './locales.ts'
 import '@xterm/xterm/css/xterm.css'
 import css from './terminal.module.css'
 import { TerminalTheme } from './terminal-theme.ts'
+import { TerminalHandBack } from './TerminalHandBack.tsx'
 import { observeTerminalCursor } from './terminal-cursor.ts'
 import { observeImeCommits } from './terminal-ime.ts'
 
@@ -59,6 +60,9 @@ export function TerminalBody({ useTabInfo, useTerminal, useTheme, view, t }: Ter
   const ended = state.info?.state === 'exited' || state.phase === 'closed'
   const retry = !ended && (state.phase === 'failed' || state.phase === 'disconnected')
   const readOnly = state.phase === 'connected' && state.info?.state === 'running' && !state.writable
+  // An Agent terminal the person took over can go back to its Agent until that Agent gives the terminal up.
+  const returnable = state.phase === 'connected' && state.info?.state === 'running' && state.info.origin === 'agent'
+    && state.info.control === 'user' && state.info.agentReleased !== true
   let retryKey: 'reconnect' | 'retry' = 'retry'
   if (state.phase === 'disconnected') retryKey = 'reconnect'
   return (
@@ -71,6 +75,7 @@ export function TerminalBody({ useTabInfo, useTerminal, useTheme, view, t }: Ter
           : <Button variant="outline" size="sm" onClick={connectTerminal}>{t('reconnect')}</Button>)}
         {ended && newTerminal}
       </div>}
+      {returnable && <TerminalHandBack model={model} t={t} />}
       {state.info !== undefined && <TerminalScreen state={state} model={model} visible={tab.visible} label={t('title')} theme={theme} />}
       {error !== undefined && <p className={css.error} role="alert">{t('failed', { message: error })}</p>}
     </section>
@@ -118,6 +123,10 @@ function TerminalScreen({ state, model, visible, label, theme }: {
     colors.current = palette
     const cursor = observeTerminalCursor(xterm, node, () => palette.cursor)
     xterm.textarea?.setAttribute('aria-label', label)
+    const selectAll = (): void => { xterm.selectAll() }
+    const inputElement = xterm.textarea
+    inputElement?.setAttribute('data-terminal-input', '')
+    inputElement?.addEventListener('dsh-terminal-select-all', selectAll)
     terminal.current = xterm
     fit.current = addon
     lastRevision.current = 0
@@ -135,6 +144,7 @@ function TerminalScreen({ state, model, visible, label, theme }: {
     const observer = new ResizeObserver(measure)
     observer.observe(node)
     return () => {
+      inputElement?.removeEventListener('dsh-terminal-select-all', selectAll)
       ime.dispose()
       observer.disconnect()
       for (const type of INPUT_GESTURES) node.removeEventListener(type, gesture, { capture: true })

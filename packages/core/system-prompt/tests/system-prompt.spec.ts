@@ -19,7 +19,7 @@ const BUILT_IN = ['harness:identity', 'deployment:persona-prefix', 'deployment:p
 const IDENTITY = 'You are an AI agent powered by DeepSeek Harness.'
 const SECTION_ORDER_NAMES = [
   'HARNESS_IDENTITY', 'DEPLOYMENT_PERSONA_PREFIX',
-  'PLAN_POLICY', 'TEAM_POLICY', 'PTC_ONLY', 'FILE_REFERENCE', 'TOOL_BASH',
+  'BEHAVIOR_PROGRESS_UPDATES', 'PLAN_POLICY', 'TEAM_POLICY', 'PTC_ONLY', 'FILE_REFERENCE', 'TOOL_BASH',
   'TOOL_PWSH', 'TOOL_READ', 'TOOL_WRITE', 'TOOL_EDIT', 'TOOL_APPLY_PATCH', 'TOOL_GLOB',
   'TOOL_GREP', 'TOOL_JOBS', 'TOOL_PTY', 'TOOL_PTY_PANEL', 'TOOL_WEB_SEARCH', 'TOOL_WEB_FETCH',
   'TOOL_LSP', 'TOOL_SESSION_QUERY', 'TOOL_GOAL', 'TOOL_SCHEDULE', 'TOOL_WORKFLOW',
@@ -298,12 +298,14 @@ describe('SystemPrompt', () => {
       expect(providerCalls).toBe(0)
     })
 
-    it('tolerates a schema-bypassing direct construction (persona omitted)', async () => {
-      // ctx.plugin validates + defaults the config first; a direct construction
-      // skips the schema, so the ctor's `?? ''` narrowing is what fires.
-      const ctx = new Context()
-      const service = new SystemPrompt(ctx, {})
-      expect(renderPrompt(await service.assemble())).toBe(IDENTITY)
+    it('includes the identity and runtime context when a direct construction omits both switches', async () => {
+      // ctx.plugin applies the schema defaults first; a direct construction passes only what it sets.
+      const { personaPrefix, personaSuffix } = SystemPrompt.Config({})
+      const service = new SystemPrompt(new Context(), { personaPrefix, personaSuffix })
+      service.context({ name: 'fact', order: 1, text: 'runtime fact' })
+      const assembly = await service.assemble()
+      expect(renderPrompt(assembly)).toBe(IDENTITY)
+      expect(assembly.contexts.map(context => context.name)).toEqual(['fact'])
     })
   })
 

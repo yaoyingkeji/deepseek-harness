@@ -120,22 +120,25 @@ const harness = await vi.hoisted(async () => {
     readonly getBounds = vi.fn(() => ({ x: 0, y: 0, width: 800, height: 700 }))
     readonly setMinimumSize = vi.fn()
     readonly setTitleBarOverlay = vi.fn()
+    readonly setIcon = vi.fn()
+    readonly getNativeWindowHandle = vi.fn(() => Buffer.alloc(8))
     readonly setVibrancy = vi.fn()
     readonly setBackgroundColor = vi.fn()
     constructor(readonly options: { show: boolean; modal?: boolean }) {
       super(); if (windowFailure !== undefined) throw windowFailure; windows.push(this)
     }
     isDestroyed() { return this.destroyed }
+    minimize = vi.fn(() => { this.minimized = true })
+    minimized = false
+    isMinimized() { return this.minimized }
+    maximize = vi.fn(() => { this.maximized = true; this.emit('maximize') })
+    unmaximize = vi.fn(() => { this.maximized = false; this.emit('unmaximize') })
+    maximized = false
+    isMaximized() { return this.maximized }
     fullscreen = false
     isFullScreen() { return this.fullscreen }
     readonly setFullScreen = vi.fn((flag: boolean) => { this.fullscreen = flag; this.emit(flag ? 'enter-full-screen' : 'leave-full-screen') })
-    minimized = false
-    isMinimized() { return this.minimized }
-    readonly minimize = vi.fn(() => { this.minimized = true })
-    maximized = false
-    isMaximized() { return this.maximized }
-    readonly maximize = vi.fn(() => { this.maximized = true; this.emit('maximize') })
-    readonly unmaximize = vi.fn(() => { this.maximized = false; this.emit('unmaximize') })
+    readonly flashFrame = vi.fn()
     visible = true
     isVisible() { return this.visible }
     enabled = true
@@ -204,6 +207,7 @@ const harness = await vi.hoisted(async () => {
     setAboutPanelOptions: vi.fn<(options: Electron.AboutPanelOptionsOptions) => void>(),
     requestSingleInstanceLock: () => true,
     setAsDefaultProtocolClient: vi.fn(),
+    commandLine: { getSwitchValue: vi.fn((_name: string) => '') },
     exit: vi.fn(),
     relaunch: vi.fn(),
     focus: vi.fn(),
@@ -230,6 +234,7 @@ const harness = await vi.hoisted(async () => {
   class FakeTray extends EventEmitter {
     readonly setToolTip = vi.fn()
     readonly setContextMenu = vi.fn()
+    readonly setImage = vi.fn()
     readonly destroy = vi.fn()
     constructor(readonly image: unknown) { super(); trays.push(this) }
   }
@@ -346,6 +351,7 @@ vi.mock('electron', () => ({
   net: { fetch: vi.fn() },
   ipcMain: {
     on: harness.ipcOn,
+    removeListener: vi.fn(),
     handle: (channel: string, handler: InvokeHandler) => {
       if (harness.handlers.has(channel)) throw new Error(`duplicate IPC handler ${channel}`)
       harness.handlers.set(channel, handler)
@@ -360,11 +366,35 @@ vi.mock('electron', () => ({
   protocol: { registerSchemesAsPrivileged: vi.fn(), handle: harness.protocolHandle },
   powerMonitor: harness.powerMonitor,
   Tray: harness.FakeTray,
-  nativeImage: { createFromPath: (path: string) => ({ path }) },
+  nativeImage: (() => {
+    const make = (options: { path?: string; width: number; height: number; bitmap?: Buffer }): Record<string, unknown> => {
+      const image: Record<string, unknown> = { ...options }
+      Object.defineProperties(image, {
+        isEmpty: { value: () => false },
+        getSize: { value: () => ({ width: options.width, height: options.height }) },
+        toBitmap: { value: () => options.bitmap ?? Buffer.alloc(options.width * options.height * 4) },
+        toPNG: { value: () => Buffer.alloc(0) },
+        resize: { value: (size: Electron.Size) => make({
+          ...(options.path === undefined ? {} : { path: options.path }),
+          width: size.width ?? options.width,
+          height: size.height ?? options.height,
+        }) },
+      })
+      return image
+    }
+    return {
+      createFromPath: (path: string) => make({ path, width: 1024, height: 1024 }),
+      createFromBitmap: (bitmap: Buffer, size: { width: number; height: number }) =>
+        make({ width: size.width, height: size.height, bitmap }),
+    }
+  })(),
   Notification: class {
+    static readonly isSupported = (): boolean => true
     constructor(public readonly options: { title: string; body: string }) {}
     readonly show = vi.fn(() => { harness.notificationShows.push(this.options.title) })
     readonly on = vi.fn(() => this)
+    readonly removeAllListeners = vi.fn(() => this)
+    readonly close = vi.fn()
   },
 }))
 vi.mock('../src/background-notice.ts', () => ({ DesktopBackgroundNotice: class {
@@ -409,47 +439,49 @@ vi.mock('../src/update-dialog.ts', () => ({ DesktopUpdateDialog: class {
   readonly focus = harness.shellDialog.focus
   dispose() {}
 } }))
-vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class {
-  selectedChannel: 'nightly' | 'stable' | 'develop' = 'nightly'
-  revision = 0
-  configurationFailure: 'startup' | 'cleanup' | undefined
-  feedState: (() => {
-    readonly configVersion: string
-    readonly unlocked: boolean
-    readonly bundledDshVersion?: string
-  }) | undefined
-  constructor(publish: (state: DesktopUpdateState) => DesktopUpdateState, beforeRestart: () => Promise<boolean>,
-    _updater: unknown, _enabled: unknown, _version: unknown, _downloadResult: unknown, channel: 'nightly' | 'stable' | 'develop',
-    _discard?: unknown, feedState?: () => {
+vi.mock('../src/update-coordinator.ts', () => ({
+  UPSTREAM_REPO: 'deepseek-ai/deepseek-harness',
+  DesktopUpdateCoordinator: class {
+    selectedChannel: 'nightly' | 'stable' | 'develop' = 'nightly'
+    revision = 0
+    configurationFailure: 'startup' | 'cleanup' | undefined
+    feedState: (() => {
       readonly configVersion: string
       readonly unlocked: boolean
       readonly bundledDshVersion?: string
-    }) {
-    this.selectedChannel = channel
-    this.feedState = feedState
-    harness.prepareUpdate = beforeRestart
-    harness.publishUpdate = publish
-  }
-  async switchChannel(channel: 'nightly' | 'stable' | 'develop', persist: () => Promise<void>) {
-    harness.feedStateOnSwitch = this.feedState?.()
-    await persist()
-    this.selectedChannel = channel
-    this.configurationFailure = undefined
-    this.revision++
-    harness.updateState = { phase: 'idle' }
-    return 'applied' as const
-  }
-  suspendConfiguration(detail: string, reason: 'startup' | 'cleanup' = 'startup') {
-    this.configurationFailure = reason
-    harness.updateState = { phase: 'error', failedOperation: 'configuration', message: detail }
-    harness.publishUpdate(harness.updateState)
-  }
-  get state() { return harness.updateState }
-  readonly check = harness.updateCheck
-  readonly download = harness.updateDownload
-  readonly install = harness.updateInstall
-  readonly dispose = vi.fn()
-} }))
+    }) | undefined
+    constructor(publish: (state: DesktopUpdateState) => DesktopUpdateState, beforeRestart: () => Promise<boolean>,
+      _updater: unknown, _enabled: unknown, _version: unknown, _downloadResult: unknown, channel: 'nightly' | 'stable' | 'develop',
+      _discard?: unknown, feedState?: () => {
+        readonly configVersion: string
+        readonly unlocked: boolean
+        readonly bundledDshVersion?: string
+      }) {
+      this.selectedChannel = channel
+      this.feedState = feedState
+      harness.prepareUpdate = beforeRestart
+      harness.publishUpdate = publish
+    }
+    async switchChannel(channel: 'nightly' | 'stable' | 'develop', persist: () => Promise<void>) {
+      harness.feedStateOnSwitch = this.feedState?.()
+      await persist()
+      this.selectedChannel = channel
+      this.configurationFailure = undefined
+      this.revision++
+      harness.updateState = { phase: 'idle' }
+      return 'applied' as const
+    }
+    suspendConfiguration(detail: string, reason: 'startup' | 'cleanup' = 'startup') {
+      this.configurationFailure = reason
+      harness.updateState = { phase: 'error', failedOperation: 'configuration', message: detail }
+      harness.publishUpdate(harness.updateState)
+    }
+    get state() { return harness.updateState }
+    readonly check = harness.updateCheck
+    readonly download = harness.updateDownload
+    readonly install = harness.updateInstall
+    readonly dispose = vi.fn()
+  } }))
 vi.mock('../src/platform-view.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/platform-view.ts')>(),
   DesktopPlatformView: class {
@@ -465,11 +497,11 @@ vi.mock('../src/welcome-backend.ts', () => ({
   connectDesktopWelcome: (...args: unknown[]) => {
     harness.connectWelcome(...args)
     return {
-    analyticsEnabled: async () => harness.analyticsEnabled,
-    report: harness.analytics,
-    readLocalePreference: async () => null,
-    read: async (): Promise<unknown> => (await harness.hosts.at(-1)!.fetch()).json() as Promise<unknown>,
-    save: async () => ({ ok: true }),
+      analyticsEnabled: async () => harness.analyticsEnabled,
+      report: harness.analytics,
+      readLocalePreference: async () => null,
+      read: async (): Promise<unknown> => (await harness.hosts.at(-1)!.fetch()).json() as Promise<unknown>,
+      save: async () => ({ ok: true }),
       account: { watch: harness.watchAccount, state: async () => ({ status: 'signed-out', attempt: null }) },
     }
   },
@@ -549,6 +581,16 @@ afterEach(async () => {
 })
 
 describe('desktop main startup', () => {
+  it('starts the packaged Linux Host with Electron Node mode and the archived dsh directory', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    harness.app.isPackaged = true
+    await readyForUpdate()
+    expect(harness.hosts[0]).toMatchObject({
+      node: process.execPath,
+      runtime: join('desktop-test-app', 'dsh'),
+    })
+  })
+
   it.each([true, false])('selects the package manager before Host startup (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
     await readyForUpdate()
@@ -583,7 +625,7 @@ describe('desktop main startup', () => {
       updates: { allowTestAuthPopupWindow: true, channel: 'stable' },
     })
     expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toEqual({
-      channel: 'branch', unlocked: false, changing: false,
+      channel: 'stable', unlocked: false, changing: false,
     })
     await expect(invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'nightly')).rejects.toThrow('requires explicit confirmation')
     expect(await invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'develop')).toMatchObject({
@@ -591,6 +633,14 @@ describe('desktop main startup', () => {
     })
     expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ updates: { channel: 'develop', channelUnlocked: false } })
     expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app')).toEqual({
+      kind: 'unchanged',
+      state: { channel: 'develop', unlocked: true, changing: false },
+    })
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
+      version: '1',
+      updates: { allowTestAuthPopupWindow: true, channel: 'develop', channelUnlocked: true },
+    })
+    expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app', true)).toEqual({
       kind: 'applied',
       state: { channel: 'nightly', unlocked: true, changing: false },
     })
@@ -607,19 +657,19 @@ describe('desktop main startup', () => {
       updates: { allowTestAuthPopupWindow: true, channel: 'stable', channelUnlocked: true },
     })
     writeFileSync(path, JSON.stringify({ version: '1', updates: { channel: 'nightly', channelUnlocked: true } }))
-    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'nightly', unlocked: true })
+    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'stable', unlocked: true })
     expect(harness.windows[0]!.webContents.send).toHaveBeenCalledWith(
       DESKTOP_IPC.updatesChannelChanged,
-      { channel: 'nightly', unlocked: true, changing: false },
+      { channel: 'stable', unlocked: true, changing: false },
     )
     await expect(invoke(DESKTOP_IPC.updatesChannelSet, 'app', 'alpha')).rejects.toThrow('unsupported channel')
-    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'nightly', unlocked: true })
+    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'stable', unlocked: true })
   })
 
   it('unlocks the selector through its own IPC without changing the active branch feed', async () => {
     const path = join(harness.app.getPath('userData'), 'desktop', 'settings.json')
     mkdirSync(join(harness.app.getPath('userData'), 'desktop'), { recursive: true })
-    writeFileSync(path, JSON.stringify({ version: '1', updates: { channel: 'stable', allowTestAuthPopupWindow: true } }))
+    writeFileSync(path, JSON.stringify({ version: '1', updates: { channel: 'branch', allowTestAuthPopupWindow: true } }))
     await readyForUpdate()
     expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'branch', unlocked: false })
     expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app')).toEqual({
@@ -627,7 +677,7 @@ describe('desktop main startup', () => {
       state: { channel: 'branch', unlocked: true, changing: false },
     })
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({
-      version: '1', updates: { channel: 'stable', allowTestAuthPopupWindow: true, channelUnlocked: true },
+      version: '1', updates: { channel: 'branch', allowTestAuthPopupWindow: true, channelUnlocked: true },
     })
     // Unlocking must not call the channel switcher; the next startup still honors the saved channel.
     expect(harness.feedStateOnSwitch).toBeUndefined()
@@ -651,7 +701,7 @@ describe('desktop main startup', () => {
     const save = vi.spyOn(DesktopSettingsFile.prototype, 'saveUpdates').mockRejectedValueOnce(
       new DesktopSettingsFileError({ kind: 'write', operation: 'save', effect: 'written' }, '/settings.json'))
     try {
-      expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app')).toMatchObject({
+      expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app', true)).toMatchObject({
         kind: 'applied', state: { channel: 'nightly', unlocked: true, changing: false },
       })
       expect(save).toHaveBeenCalledTimes(1)
@@ -666,7 +716,7 @@ describe('desktop main startup', () => {
     const save = vi.spyOn(DesktopUpdateSettings.prototype, 'save').mockRejectedValueOnce(
       new DesktopSettingsFileError({ kind: 'write', operation: 'save', effect: 'unknown' }, '/settings.json'))
     try {
-      expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app')).toMatchObject({
+      expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app', true)).toMatchObject({
         kind: 'failed', reason: 'uncertain', state: { channel: 'stable', unlocked: false, changing: false, error: 'read' },
       })
       expect(harness.updateState).toMatchObject({ phase: 'error', failedOperation: 'configuration' })
@@ -719,7 +769,7 @@ describe('desktop main startup', () => {
       this.suspendConfiguration('cache retirement failed', 'cleanup')
       throw new Error('cache retirement failed')
     })
-    expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app')).toMatchObject({
+    expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app', true)).toMatchObject({
       kind: 'failed', reason: 'apply', state: { channel: 'stable', unlocked: true, error: 'cleanup' },
     })
     expect(await invoke(DESKTOP_IPC.updatesStatus, 'app')).toMatchObject({ configurationError: 'cleanup' })
@@ -762,7 +812,7 @@ describe('desktop main startup', () => {
       return { response: 0 }
     })
     await harness.handlers.get(MANDATORY_IPC.action)!(owned, 'refresh')
-    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'branch', unlocked: false })
+    expect(await invoke(DESKTOP_IPC.updatesChannelGet, 'app')).toMatchObject({ channel: 'stable', unlocked: false })
     expect(harness.handlers.get(MANDATORY_IPC.status)!(owned)).toMatchObject({ policy: { blocking: true } })
     expect(harness.updateDownload).not.toHaveBeenCalled()
   })
@@ -779,7 +829,7 @@ describe('desktop main startup', () => {
     })
     vi.stubGlobal('fetch', request)
     await readyForUpdate()
-    expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app')).toMatchObject({ kind: 'applied' })
+    expect(await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app', true)).toMatchObject({ kind: 'applied' })
     await checked.promise
   })
 
@@ -818,7 +868,7 @@ describe('desktop main startup', () => {
     })
     await invoke(DESKTOP_IPC.updatesOpen, 'app')
     const state = await invoke(DESKTOP_IPC.updatesChannelGet, 'app')
-    expect(state).toMatchObject({ channel: 'branch', changing: false })
+    expect(state).toMatchObject({ channel: 'stable', changing: false })
     expect(state).not.toHaveProperty('error')
   })
 
@@ -915,6 +965,15 @@ describe('desktop main startup', () => {
     expect((await handler(new Request('dsh-app://unknown/update-dialog.html'))).status).toBe(404)
   })
 
+  it('offers command management in a packaged AppImage for a regular user', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux', getuid: () => 1000,
+      env: { ...process.env, APPIMAGE: '/tmp/dsh.AppImage' } })
+    vi.spyOn(await import('../src/linux-appimage-entry.ts'), 'installLinuxAppImageEntry').mockResolvedValue(undefined)
+    vi.spyOn(harness.app, 'getPreferredSystemLanguages').mockReturnValue(['en'])
+    await readyForUpdate()
+    expect(applicationMenuItems().some(item => item.label === en.cliCommandMenu)).toBe(true)
+  })
+
   it.each(([
     ['darwin', 'en'], ['darwin', 'zh-CN'], ['win32', 'en'], ['win32', 'zh-CN'], ['linux', 'en'], ['linux', 'zh-CN'],
   ] as const).flatMap(([platform, locale]) => [
@@ -944,6 +1003,11 @@ describe('desktop main startup', () => {
         { role: 'toggleDevTools', visible: false, accelerator: 'F12' },
       ])
       expect(menu.every(item => item.visible !== false)).toBe(true)
+    } else if (platform === 'linux') {
+      // Linux draws its caption menus in the product page and suppresses the
+      // native menu bar; its popup command list contains no hidden items.
+      expect(harness.menu.setApplicationMenu).toHaveBeenCalledWith(null)
+      expect(menu.every(item => item.visible !== false)).toBe(true)
     } else {
       expect(menu.filter(item => item.visible === false)).toEqual([
         { role: 'toggleDevTools', visible: false, accelerator: 'F12' },
@@ -954,8 +1018,7 @@ describe('desktop main startup', () => {
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](
       { sender, senderFrame: sender.mainFrame }, nextLocale,
     )
-    const refreshed = platform === 'win32' ? applicationMenuItems()
-      : harness.menu.mock.lastCall![0][0]!.submenu as MenuItemConstructorOptions[]
+    const refreshed = applicationMenuItems()
     expect(refreshed.filter(item => item.role === 'toggleDevTools' && item.visible !== false)).toEqual([
       { role: 'toggleDevTools', label: nextLocale === 'en' ? en.toggleDevToolsMenu : zh.toggleDevToolsMenu },
     ])
@@ -967,6 +1030,8 @@ describe('desktop main startup', () => {
     ['darwin', false, 'zh-CN'],
     ['win32', true, 'zh-CN'],
     ['win32', false, 'en-US'],
+    ['linux', true, 'zh-CN'],
+    ['linux', false, 'en-US'],
   ] as const)('offers the About command before other commands on %s (packaged=%s, locale=%s)', async (platform, packaged, locale) => {
     vi.stubGlobal('process', { ...process, platform })
     harness.app.isPackaged = packaged
@@ -982,8 +1047,7 @@ describe('desktop main startup', () => {
       .toEqual(expected[`${platform}:${locale}`])
     expect(options.iconPath).toBe(packaged ? join('desktop-test-resources', 'icon.png')
       : join('desktop-test-app', 'resources', 'icon-windows.png'))
-    if (platform !== 'win32') { expect(about!.click).toBeUndefined(); return }
-    // Windows reuses the dimmed update dialog because Electron's fallback is a bare message box.
+    if (platform === 'darwin') { expect(about!.click).toBeUndefined(); return }
     harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
     ;(about!.click as () => void)()
     await vi.advanceTimersByTimeAsync(0)
@@ -1277,6 +1341,7 @@ describe('desktop main startup', () => {
         { role: 'toggleDevTools', visible: false, accelerator: 'F12' },
       ])
     } else {
+      expect(window.options).toMatchObject({ frame: false, autoHideMenuBar: true })
       expect(window.options).not.toHaveProperty('backgroundColor')
       expect(window.options).not.toHaveProperty('titleBarStyle')
       expect(window.options).not.toHaveProperty('vibrancy')
@@ -1384,26 +1449,23 @@ describe('desktop main startup', () => {
     expect(sent()).toHaveLength(relayed)
   })
 
-  it('registers Linux caption window controls that drive the primary window', async () => {
+  it('restores the Linux window outline state on reload and unmaximize', async () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('linux')
     await import('../src/main.ts')
     await harness.preparing.promise
     const window = harness.windows[0]!
-    const sender = window.webContents
-    const owned = { sender, senderFrame: sender.mainFrame }
-    const minimize = harness.handlers.get(DESKTOP_IPC.windowMinimize)!
-    const toggle = harness.handlers.get(DESKTOP_IPC.windowToggleMaximize)!
-    const close = harness.handlers.get(DESKTOP_IPC.windowClose)!
-    minimize(owned)
-    expect(window.minimize).toHaveBeenCalledOnce()
-    window.maximized = false
-    toggle(owned)
-    expect(window.maximize).toHaveBeenCalledOnce()
     window.maximized = true
-    toggle(owned)
-    expect(window.unmaximize).toHaveBeenCalledOnce()
-    close(owned)
-    expect(window.close).toHaveBeenCalledOnce()
+    window.emit('maximize')
+    window.webContents.emit('did-finish-load')
+    window.maximized = false
+    window.emit('unmaximize')
+    window.destroyed = true
+    window.emit('maximize')
+    expect(window.webContents.send.mock.calls.filter(([channel]) => channel === DESKTOP_IPC.linuxMaximized)).toEqual([
+      [DESKTOP_IPC.linuxMaximized, true],
+      [DESKTOP_IPC.linuxMaximized, true],
+      [DESKTOP_IPC.linuxMaximized, false],
+    ])
   })
 
   it('filters notifications while focused unless the focus-mode switch is on', async () => {
@@ -1480,25 +1542,25 @@ describe('desktop main startup', () => {
     const window = harness.windows[0]!
     const listener = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.windowsAppearance)![1]
     const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
-    listener({ ...event, senderFrame: { url: 'dsh-app://app/' } }, 'zh-CN', '#ffffff', '#000000')
+    listener({ ...event, senderFrame: { url: 'dsh-app://app/' } }, '#ffffff', '#000000')
     expect(window.setTitleBarOverlay).not.toHaveBeenCalled()
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](event, 'zh')
-    listener(event, 'zh-CN', 'rgb(249, 250, 251)', '#0f1115')
+    listener(event, 'rgb(249, 250, 251)', '#0f1115')
     expect(window.setTitleBarOverlay).toHaveBeenCalledWith({ color: 'rgb(249, 250, 251)', symbolColor: '#0f1115' })
     window.webContents.emit('context-menu', {}, { isEditable: false, selectionText: 'text', editFlags: { canCopy: true } })
     expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith([{ role: 'copy', enabled: true, label: '复制', accelerator: '' }])
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](event, 'en')
-    listener(event, 'en', '#1b1b1c', '#f9fafb')
+    listener(event, '#1b1b1c', '#f9fafb')
     window.webContents.emit('context-menu', {}, { isEditable: false, selectionText: 'text', editFlags: { canCopy: true } })
     expect(harness.menu.buildFromTemplate).toHaveBeenLastCalledWith([{ role: 'copy', enabled: true, label: 'Copy', accelerator: '' }])
     window.setTitleBarOverlay.mockClear()
-    listener(event, 'en', 'url(file:///bad)', '#fff')
+    listener(event, 'url(file:///bad)', '#fff')
     expect(window.setTitleBarOverlay).not.toHaveBeenCalled()
-    listener(event, {}, '#fff', '#000')
+    listener(event, '#fff', '#000')
     expect(window.setTitleBarOverlay).toHaveBeenLastCalledWith({ color: '#fff', symbolColor: '#000' })
     window.setTitleBarOverlay.mockClear()
     window.webContents.mainFrame.url = 'dsh-app://unowned/index.html'
-    listener(event, 'zh-CN', '#fff', '#000')
+    listener(event, '#fff', '#000')
     expect(window.setTitleBarOverlay).not.toHaveBeenCalled()
     expect(harness.menu.setApplicationMenu).toHaveBeenCalledTimes(3)
   })
@@ -1512,7 +1574,7 @@ describe('desktop main startup', () => {
     await harness.preparing.promise
     const window = harness.windows[0]!
     const appearance = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.windowsAppearance)![1]
-    appearance({ sender: window.webContents, senderFrame: window.webContents.mainFrame }, 'en', '#fff', '#000')
+    appearance({ sender: window.webContents, senderFrame: window.webContents.mainFrame }, '#fff', '#000')
     harness.prepared.resolve()
     await harness.hostStarted.promise
     const host = harness.hosts[0]!
@@ -1526,15 +1588,15 @@ describe('desktop main startup', () => {
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).message).toBe(zh.fatalSummary)
   })
 
-  it('maps Windows caption menus to localized native commands and rejects foreign popup requests', async () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+  it.each(['win32', 'linux'] as const)('maps %s caption menus to localized native commands and rejects foreign popup requests', async (platform) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
     await import('../src/main.ts')
     await harness.preparing.promise
     const window = harness.windows[0]!
     const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
-    const appearance = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.windowsAppearance)![1]
+    const appearance = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.windowsAppearance)?.[1]
     harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.localeChanged)![1](event, 'zh')
-    appearance(event, 'zh-CN', '#fff', '#000')
+    if (platform === 'win32') appearance!(event, '#fff', '#000')
     const handler = harness.handlers.get(DESKTOP_IPC.windowsMenu)!
     const foreignEvent = { ...event, sender: {} }
     expect(() => handler(foreignEvent, 'application', 48, 34)).toThrow('rejected sender')
@@ -1542,7 +1604,8 @@ describe('desktop main startup', () => {
     expect(() => handler(event, 'application', NaN, 34)).toThrow('invalid popup request')
     const application = handler(event, 'application', 48, 34)
     expect(harness.menu.buildFromTemplate.mock.lastCall![0].map(item => item.label ?? item.type)).toEqual([
-      '关于 DeepSeek Harness', 'separator', '设置…', 'separator', '检查更新…', '管理 dsh 命令…', 'separator', zh.toggleDevToolsMenu, 'separator', '退出',
+      '关于 DeepSeek Harness', 'separator', '设置…', 'separator', '检查更新…', ...platform === 'win32' ? ['管理 dsh 命令…'] : [],
+      'separator', zh.toggleDevToolsMenu, 'separator', platform === 'win32' ? '退出' : '退出 DeepSeek Harness',
     ])
     expect(harness.popup.mock.lastCall![0]).toMatchObject({ window, x: 48, y: 34 })
     expect(harness.popup.mock.lastCall![0].callback).toBeTypeOf('function')
@@ -1553,7 +1616,12 @@ describe('desktop main startup', () => {
       '撤销', '重做', 'separator', '剪切', '复制', '粘贴', '删除', 'separator', '全选',
     ])
     const commands = harness.menu.buildFromTemplate.mock.lastCall![0].filter(item => item.type !== 'separator')
-    for (const [index, keyCode] of ['Z', 'Y', 'X', 'C', 'V', 'Delete', 'A'].entries()) {
+    const keys = ['Z', 'Y', 'X', 'C', 'V', 'Delete', 'A']
+    if (platform === 'linux') {
+      expect(commands.splice(3, 1)).toEqual([{ role: 'copy', label: '复制', accelerator: 'Ctrl+C' }])
+      keys.splice(3, 1)
+    }
+    for (const [index, keyCode] of keys.entries()) {
       const click = commands[index]!.click as () => void
       click()
       const modifiers = keyCode === 'Delete' ? [] : ['control']
@@ -1562,42 +1630,45 @@ describe('desktop main startup', () => {
     }
     harness.popup.mock.lastCall![0].callback!()
     await edit
-  })
-
-  it.each(['darwin', 'linux'] as const)('adds the product File menu and standard window commands only on macOS (%s)', async (platform) => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
-    await import('../src/main.ts')
-    await harness.preparing.promise
-    if (platform !== 'darwin') {
-      // Linux draws its own caption menus and window controls inside the page,
-      // so the native application menu bar is suppressed entirely.
-      expect(harness.menu.setApplicationMenu).toHaveBeenCalledWith(null)
+    if (platform === 'win32') {
+      expect(() => handler(event, 'terminal', 104, 34)).toThrow('invalid popup request')
       return
     }
+    window.webContents.sendInputEvent.mockClear()
+    const terminal = handler(event, 'terminal', 104, 34)
+    const items = harness.menu.buildFromTemplate.mock.lastCall![0]
+    expect(items).toMatchObject([
+      { role: 'copy', label: '复制' }, { role: 'paste', label: '粘贴' }, { label: '全选' },
+    ])
+    ;(items[2]!.click as () => void)()
+    expect(window.webContents.send).toHaveBeenCalledWith(DESKTOP_IPC.terminalSelectAll)
+    expect(window.webContents.sendInputEvent).not.toHaveBeenCalled()
+    harness.popup.mock.lastCall![0].callback!()
+    await terminal
+  })
+
+  it('declares the macOS application, File, Edit and Window menus', async () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
+    await import('../src/main.ts')
+    await harness.preparing.promise
     const describeItem = (item: MenuItemConstructorOptions): string | undefined =>
       item.role ?? (item.type === 'separator' ? 'separator' : item.label)
     const template = harness.menu.buildFromTemplate.mock.calls
       .map(call => call[0])
       .find(items => items.some(item => item.role === 'editMenu'))
     if (template === undefined) throw new Error('application menu missing')
-    expect(template.map(describeItem)).toEqual(platform === 'darwin'
-      ? ['Desktop test', en.fileMenu, 'editMenu', 'windowMenu']
-      : ['Application', 'editMenu'])
+    expect(template.map(describeItem)).toEqual(['Desktop test', en.fileMenu, 'editMenu', 'windowMenu'])
     const describeEdit = (items: MenuItemConstructorOptions[]): unknown[] => items.map(item => Array.isArray(item.submenu)
       ? [describeItem(item), describeEdit(item.submenu)]
       : [describeItem(item), item.accelerator, item.visible, item.acceleratorWorksWhenHidden].filter(value => value !== undefined))
     const edit = template.find(item => item.role === 'editMenu')!.submenu as MenuItemConstructorOptions[] | undefined
-    expect(edit === undefined ? undefined : describeEdit(edit)).toEqual(platform === 'darwin'
-      ? [['undo'], ['redo'], ['separator'], ['cut'], ['copy'], ['paste'],
-        ['pasteAndMatchStyle', 'Shift+Command+V'], ['pasteAndMatchStyle', 'Option+Shift+Command+V', false, true],
-        ['delete'], ['selectAll'], ['separator'],
-        [en.substitutionsMenu, [['showSubstitutions'], ['separator'], ['toggleSmartQuotes'], ['toggleSmartDashes'], ['toggleTextReplacement']]],
-        [en.speechMenu, [['startSpeaking'], ['stopSpeaking']]]]
-      : undefined)
+    expect(describeEdit(edit!)).toEqual([['undo'], ['redo'], ['separator'], ['cut'], ['copy'], ['paste'],
+      ['pasteAndMatchStyle', 'Shift+Command+V'], ['pasteAndMatchStyle', 'Option+Shift+Command+V', false, true],
+      ['delete'], ['selectAll'], ['separator'],
+      [en.substitutionsMenu, [['showSubstitutions'], ['separator'], ['toggleSmartQuotes'], ['toggleSmartDashes'], ['toggleTextReplacement']]],
+      [en.speechMenu, [['startSpeaking'], ['stopSpeaking']]]])
     const application = template[0]!.submenu as MenuItemConstructorOptions[]
-    expect(application.filter(item => item.visible !== false).map(describeItem)).toEqual(platform === 'darwin'
-      ? ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, en.cliCommandMenu, 'separator', 'toggleDevTools', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']
-      : ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, 'separator', 'toggleDevTools', 'separator', 'quit'])
+    expect(application.filter(item => item.visible !== false).map(describeItem)).toEqual(['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, en.cliCommandMenu, 'separator', 'toggleDevTools', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit'])
     expect(harness.menu.setApplicationMenu).toHaveBeenCalledOnce()
   })
 
@@ -1901,6 +1972,22 @@ describe('desktop main startup', () => {
     return host
   }
 
+  it('remaps an unfocused Wayland window on a second launch when Electron reports it visible', async () => {
+    await readyWorkspace()
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    harness.app.commandLine.getSwitchValue.mockReturnValueOnce('wayland')
+    const window = harness.windows[0]!
+    window.focused = false
+    window.hide.mockClear()
+    window.show.mockClear()
+    window.focus.mockClear()
+    harness.app.emit('second-instance')
+    expect(window.hide).toHaveBeenCalledOnce()
+    expect(window.show).toHaveBeenCalledOnce()
+    expect(window.focus).toHaveBeenCalledOnce()
+    expect(harness.windows[0]).toBe(window)
+  })
+
   it('hides the workspace before intentional Host shutdown can look like reconnection', async () => {
     const host = await readyWorkspace()
     const window = harness.windows[0]!
@@ -1921,11 +2008,94 @@ describe('desktop main startup', () => {
     expect(harness.trays[0]!.destroy).toHaveBeenCalledOnce()
   })
 
+  it('keeps Linux window sizing available while dismiss redirects to the dialog', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    await readyWorkspace()
+    const window = harness.windows[0]!
+    const sender = window.webContents
+    const caption = harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.linuxCaption)![1]
+    const event = { sender, senderFrame: sender.mainFrame }
+    harness.shellDialog.isOpen = true
+    caption(event, 'maximize')
+    expect(window.isMaximized()).toBe(true)
+    caption(event, 'maximize')
+    expect(window.isMaximized()).toBe(false)
+    caption(event, 'minimize')
+    expect(window.minimize).toHaveBeenCalledOnce()
+    dismissLinuxWorkspace()
+    expect(harness.shellDialog.focus).toHaveBeenCalledOnce()
+    expect(window.hide).not.toHaveBeenCalled()
+  })
+
+  function dismissLinuxWorkspace(): void {
+    const sender = harness.windows[0]!.webContents
+    harness.ipcOn.mock.calls.find(([channel]) => channel === DESKTOP_IPC.linuxCaption)![1](
+      { sender, senderFrame: sender.mainFrame }, 'dismiss',
+    )
+  }
+
+  it.each([
+    ['caption', true, true], ['caption', true, false], ['caption', false, false],
+    ['Ctrl+W', true, true], ['Ctrl+W', false, false],
+  ] as const)('dismisses via %s with Linux tray host=%s and registered item=%s', async (source, hasHost, registered) => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    const linuxTray = await import('../src/linux-tray.ts')
+    const watcher = vi.spyOn(linuxTray, 'hasLinuxTrayHost').mockResolvedValue(hasHost)
+    const probe = vi.spyOn(linuxTray, 'hasLinuxTrayItem').mockResolvedValue(registered)
+    try {
+      const host = await readyWorkspace()
+      const window = harness.windows[0]!
+      expect(harness.trays).toHaveLength(hasHost ? 1 : 0)
+      if (source === 'caption') dismissLinuxWorkspace()
+      else {
+        const snapshot = await Promise.resolve(invoke(DESKTOP_IPC.shortcutsGet, 'app', [
+          { id: 'page.close', defaults: { 'desktop:linux': { code: 'KeyW', modifiers: ['primary'] } } },
+        ])) as { revision: string }
+        await invoke(DESKTOP_IPC.shortcutsCloseWindow, 'app', snapshot.revision)
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      if (registered) {
+        expect(window.hide).toHaveBeenCalled()
+        expect(host.inspectQuit).not.toHaveBeenCalled()
+        harness.trays[0]!.emit('click')
+        expect(window.focus).toHaveBeenCalled()
+      } else {
+        expect(window.hide).not.toHaveBeenCalled()
+        expect(window.minimize).toHaveBeenCalledOnce()
+        expect(host.inspectQuit).not.toHaveBeenCalled()
+      }
+    } finally { probe.mockRestore(); watcher.mockRestore() }
+  })
+
+  it.each([true, false])('cancels a pending Linux caption dismissal on activation and honors a later dismissal (registered=%s)', async (registered) => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    const linuxTray = await import('../src/linux-tray.ts')
+    const first = Promise.withResolvers<boolean>()
+    const second = Promise.withResolvers<boolean>()
+    const watcher = vi.spyOn(linuxTray, 'hasLinuxTrayHost').mockResolvedValue(true)
+    const probe = vi.spyOn(linuxTray, 'hasLinuxTrayItem').mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    try {
+      await readyWorkspace()
+      const window = harness.windows[0]!
+      dismissLinuxWorkspace()
+      harness.trays[0]!.emit('click')
+      dismissLinuxWorkspace()
+      first.resolve(registered)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(window.hide).not.toHaveBeenCalled()
+      expect(window.minimize).not.toHaveBeenCalled()
+      second.resolve(registered)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(window.hide).toHaveBeenCalledTimes(registered ? 1 : 0)
+      expect(window.minimize).toHaveBeenCalledTimes(registered ? 0 : 1)
+    } finally { probe.mockRestore(); watcher.mockRestore() }
+  })
+
   it('routes closing through the tray confirmation and keeps the Host running', async () => {
     const host = await readyWorkspace()
     const window = harness.windows[0]!
     expect(harness.trays).toHaveLength(1)
-    expect(harness.trays[0]!.image).toEqual({ path: join('desktop-test-resources', 'tray.ico') })
+    expect(harness.trays[0]!.image).toMatchObject({ path: join('desktop-test-resources', 'tray.ico') })
     expect(harness.backgroundNotice.markerPath).toBe(join(harness.app.getPath('userData'), 'background-close-confirmed'))
     window.show.mockClear()
     window.close()
@@ -1943,6 +2113,31 @@ describe('desktop main startup', () => {
     const relabels = harness.trays[0]!.setContextMenu.mock.calls.length
     harness.ipcOn.mock.calls.find(call => call[0] === DESKTOP_IPC.localeChanged)![1]({ sender: window.webContents, senderFrame: window.webContents.mainFrame }, 'zh')
     expect(harness.trays[0]!.setContextMenu.mock.calls.length).toBe(relabels + 1)
+  })
+
+  it('cancels a pending Linux close when a second launch activates the mandatory update', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    harness.embeddedPolicy = { origin: 'https://policy.example.com', allowedPageOrigins: ['https://downloads.example.com'] }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ code: 40005, data: {
+      show_content: { title: 'Update required', detail: 'Please update' }, desktop_app_link: 'https://downloads.example.com/',
+    } })))
+    const linuxTray = await import('../src/linux-tray.ts')
+    const item = Promise.withResolvers<boolean>()
+    const watcher = vi.spyOn(linuxTray, 'hasLinuxTrayHost').mockResolvedValue(true)
+    const probe = vi.spyOn(linuxTray, 'hasLinuxTrayItem').mockReturnValue(item.promise)
+    try {
+      await readyWorkspace()
+      await harness.policyBlocked.promise
+      const window = harness.windows[0]!
+      const hides = window.hide.mock.calls.length
+      dismissLinuxWorkspace()
+      expect(probe).toHaveBeenCalledOnce()
+      harness.app.emit('second-instance')
+      item.resolve(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(window.hide).toHaveBeenCalledTimes(hides)
+      expect(window.minimize).not.toHaveBeenCalled()
+    } finally { probe.mockRestore(); watcher.mockRestore() }
   })
 
   it('hides a macOS owner with a mandatory view without quitting or stopping the Host', async () => {
@@ -2046,6 +2241,55 @@ describe('desktop main startup', () => {
     await host.stopping.promise
     host.exited.resolve()
     await harness.quitCompleted.promise
+  })
+
+  it.each(['hidden', 'minimized', 'destroyed'])('restores only a destroyed welcome window after cancelling quit (%s)', async (state) => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    host.fetch.mockResolvedValueOnce(Response.json({ loggedIn: false, hasApiKey: false, writable: true, localePreference: null, themePreference: 'system' }))
+    host.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
+    const welcome = harness.windows[1]!
+    welcome.visible = state !== 'hidden'
+    welcome.minimized = state === 'minimized'
+    welcome.show.mockClear()
+    welcome.focus.mockClear()
+    host.inspectQuit.mockRejectedValueOnce(new Error('inspection timed out'))
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 1, checkboxChecked: false })
+    if (state === 'destroyed') welcome.destroy()
+    else harness.app.quit()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
+    expect(host.stop).not.toHaveBeenCalled()
+    expect(welcome.show).not.toHaveBeenCalled()
+    expect(welcome.focus).not.toHaveBeenCalled()
+    expect(harness.windows).toHaveLength(state === 'destroyed' ? 3 : 2)
+    if (state === 'destroyed') expect(harness.windows[2]!.isDestroyed()).toBe(false)
+  })
+
+  it.each(['visible', 'hidden', 'minimized'])('parents the Linux quit prompt only to a visible workspace (%s)', async (state) => {
+    vi.stubGlobal('process', { ...process, platform: 'linux' })
+    const host = await readyWorkspace()
+    const window = harness.windows[0]!
+    window.visible = state !== 'hidden'
+    window.minimized = state === 'minimized'
+    host.inspectQuit.mockResolvedValueOnce({ activeTasks: true, scheduledTasks: false })
+    harness.dialog.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false })
+    harness.app.quit()
+    await vi.advanceTimersByTimeAsync(0)
+    const prompt: unknown = expect.objectContaining({
+      type: 'none', title: '', message: en.quitTitle, cancelId: 1,
+      icon: { path: join('desktop-test-resources', 'icon.png'), width: 48, height: 48 },
+    })
+    if (state === 'visible') expect(harness.dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(window, prompt)
+    else expect(harness.dialog.showMessageBox).toHaveBeenCalledExactlyOnceWith(prompt)
+    expect(window.isVisible()).toBe(state !== 'hidden')
+    expect(window.isMinimized()).toBe(state === 'minimized')
+    expect(host.stop).not.toHaveBeenCalled()
   })
 
   it('asks before quitting when the Host reports interruptible work and cancels without stopping anything', async () => {
@@ -2343,7 +2587,7 @@ describe('desktop main startup', () => {
     Reflect.apply(action!.click!, undefined, [])
     const prompt = Promise.resolve(invoke(DESKTOP_IPC.updatesOpen, 'app'))
     await requested.promise
-    await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app')
+    await invoke(DESKTOP_IPC.updatesChannelUnlock, 'app', true)
     checked.resolve(result)
     await prompt
     expect(harness.dialog.showMessageBox).toHaveBeenCalledTimes(1)
@@ -2561,6 +2805,35 @@ describe('desktop main startup', () => {
     expect(console.error).toHaveBeenCalledWith(expect.objectContaining({ message: 'native unavailable' }))
     expect(harness.dialog.showErrorBox).not.toHaveBeenCalled()
     expect(harness.updateState.phase).toBe('downloading')
+  })
+
+  it('accepts AppImage moves during confirmation and locks only while preparing an approved restart', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'linux', getuid: () => 1000,
+      env: { ...process.env, APPIMAGE: '/tmp/dsh.AppImage' } })
+    const entry = await import('../src/linux-appimage-entry.ts')
+    vi.spyOn(entry, 'installLinuxAppImageEntry').mockResolvedValue(undefined)
+    const adopt = vi.spyOn(entry, 'adoptMovedAppImage').mockImplementation(async (_, __, data, env) => {
+      env.APPIMAGE = String(data)
+    })
+    const host = await readyForUpdate()
+    const move = (path: string) => harness.app.emit('second-instance', {}, [], '', path)
+    harness.publishUpdate({ phase: 'installing', version: '1.0.1' })
+    harness.dialog.showMessageBox.mockImplementationOnce(async () => {
+      move('/tmp/moved.AppImage')
+      return { response: 1 }
+    })
+    await expect(harness.prepareUpdate()).resolves.toBe(false)
+    expect(process.env.APPIMAGE).toBe('/tmp/moved.AppImage')
+    harness.dialog.showMessageBox.mockResolvedValueOnce({ response: 0 })
+    host.updateTasks.mockResolvedValueOnce(false).mockImplementationOnce(async () => {
+      move('/tmp/locked.AppImage')
+      return true
+    })
+    await expect(harness.prepareUpdate()).rejects.toThrow(/New tasks/u)
+    expect(adopt).toHaveBeenCalledTimes(1)
+    move('/tmp/retry.AppImage')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(process.env.APPIMAGE).toBe('/tmp/retry.AppImage')
   })
 
   it('does not lock or stop tasks when restart confirmation is dismissed', async () => {

@@ -53,7 +53,10 @@ const DEFAULTS: DesktopNotificationSettings = {
   approval: true, question: true, job: true, subagent: false, credential: false, remote: false, session: false,
   plugin: false, schedule: false, goal: false, nonCurrentSession: false, trayFlash: false,
   focused: false,
-  sticky: { approval: false, question: false, job: false, subagent: false, credential: false, remote: false, session: false, plugin: false, schedule: false, goal: false },
+  sticky: {
+    approval: false, question: false, job: false, subagent: false, credential: false,
+    remote: false, session: false, plugin: false, schedule: false, goal: false,
+  },
 }
 
 afterEach(() => { cleanup(); vi.unstubAllEnvs() })

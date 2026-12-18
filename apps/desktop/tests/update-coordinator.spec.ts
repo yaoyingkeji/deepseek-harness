@@ -47,7 +47,7 @@ describe('desktop release metadata', () => {
 const coordinators: InstanceType<typeof DesktopUpdateCoordinator>[] = []
 afterEach(() => { for (const item of coordinators.splice(0)) item.dispose() })
 
-function fixture(channel: 'nightly' | 'stable' | 'develop' = 'nightly', version = '1.1.0-alpha.1', discard?: (updater: AppUpdater) => Promise<void>) {
+function fixture(channel: 'nightly' | 'stable' | 'develop' | 'branch' = 'nightly', version = '1.1.0-alpha.1', discard?: (updater: AppUpdater) => Promise<void>, linuxUpdateFallback = false) {
   const events = new EventEmitter()
   const checkForUpdates = vi.fn(async () => ({
     isUpdateAvailable: true,
@@ -67,6 +67,7 @@ function fixture(channel: 'nightly' | 'stable' | 'develop' = 'nightly', version 
   const coordinator = new DesktopUpdateCoordinator(
     (state) => { states.push(state); return state },
     beforeRestart, updater, () => true, () => version, downloadResult, channel, discard,
+    undefined, linuxUpdateFallback,
   )
   coordinators.push(coordinator)
   return { coordinator, updater, events, states, checkForUpdates, downloadUpdate, quitAndInstall, beforeRestart, downloadResult }
@@ -448,4 +449,39 @@ it('does not diagnose a filesystem cause from error wording alone', async () => 
   await f.coordinator.check()
   f.downloadUpdate.mockRejectedValueOnce(new Error('ENOSPC or EACCES in a remote response'))
   expect((await f.coordinator.download('1.1.0-rc.2')).downloadFailure).toBeUndefined()
+})
+
+it('reports branch feed updates with release notes and never queries upstream', async () => {
+  const f = fixture('branch', '1.0.0', undefined, true)
+  const fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+  try {
+    f.checkForUpdates.mockResolvedValueOnce({
+      isUpdateAvailable: true, updateInfo: { version: '1.2.0', releaseNotes: '## Changes\n\n- item' },
+    })
+    expect(await f.coordinator.check()).toMatchObject({ phase: 'available', version: '1.2.0', notes: '## Changes\n\n- item' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('reports no_release for the branch channel when its feed check fails', async () => {
+  const f = fixture('branch', '1.0.0', undefined, true)
+  const fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+  try {
+    f.checkForUpdates.mockRejectedValueOnce(new Error('404 not found'))
+    expect(await f.coordinator.check()).toMatchObject({ phase: 'no_release' })
+    expect(fetchMock).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('falls back to upstream releases on Linux when the packaged feed has no newer build', async () => {
+  const f = fixture('stable', '1.0.0', undefined, true)
+  const fetchMock = vi.fn(async () => Response.json([{ tag_name: 'dsh-v1.2.0', prerelease: false }]))
+  vi.stubGlobal('fetch', fetchMock)
+  try {
+    f.checkForUpdates.mockResolvedValueOnce({ isUpdateAvailable: false, updateInfo: { version: '0.9.0' } })
+    expect(await f.coordinator.check()).toMatchObject({ phase: 'upstream_available', version: '1.2.0', upstreamKind: 'stable' })
+    expect(fetchMock).toHaveBeenCalledOnce()
+  } finally { vi.unstubAllGlobals() }
 })

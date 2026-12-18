@@ -1,7 +1,7 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createLiveSession, MemorySessionDataService, provideWorkingDirectoryFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, MemorySessionDataService, provideWorkingDirectoryFixture, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -100,7 +100,7 @@ async function registerFakeAgent(ctx: Context, sessionId: string, inject: (...ar
     inject,
     session: { id, header: { version: 0, id, createdAt: 0 } },
   } as unknown as Agent
-  await ctx.agents.register(agent)
+  await registerTestAgent(ctx, agent)
   return agent
 }
 let callCounter = 0
@@ -443,7 +443,7 @@ describe('bash tool', () => {
       .toContain('run_in_background')
     expect(JSON.stringify(bashSchema.parameters)).toContain('job_output')
     expect(JSON.stringify(bashSchema.parameters)).toContain('moves to the background as a job')
-    expect(ctx.tools.get('bash')?.environment).toBe('bound')
+    expect(ctx.tools.get('bash')?.host).toBe('bound')
   })
 
   it('registers a foreground-only schema without a job registry', async () => {
@@ -455,7 +455,7 @@ describe('bash tool', () => {
       .toEqual(['description', 'command', 'timeoutMs', 'workdir'])
     expect(JSON.stringify(bashSchema.parameters)).not.toContain('job_output')
     expect(JSON.stringify(bashSchema.parameters)).toContain('kills the command on expiry')
-    expect(ctx.tools.get('bash')?.environment).toBe('bound')
+    expect(ctx.tools.get('bash')?.host).toBe('bound')
   })
 
   it('contributes the exit-code habit as its prompt section (guidance the descriptions cannot carry)', async () => {
@@ -902,7 +902,7 @@ describe('sandbox escalation through the generic task producer', () => {
     const { ctx, bash } = await setupSandboxed(true)
     ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
     const agent = await sandboxAgent(undefined, ctx)
-    await ctx.agents.register(agent)
+    await registerTestAgent(ctx, agent)
     const foreground = await executeToolFixture(ctx, {
       callId: brandString<ToolCallId>('sandbox-signal'),
       name: 'bash',
@@ -925,7 +925,7 @@ describe('sandbox escalation through the generic task producer', () => {
     const agent = await sandboxAgent(undefined, ctx, (type) => {
       if (type === 'approval/decided') controller.abort()
     })
-    await ctx.agents.register(agent)
+    await registerTestAgent(ctx, agent)
     ctx.on('approval/request', () => Promise.resolve<ApprovalOutcome>('allowed-once'))
     const started = vi.spyOn(bash, 'execute')
 

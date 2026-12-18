@@ -27,7 +27,7 @@ it('uses the develop package default only while no channel is selected', async (
   await settings.save('stable', false)
   expect(await settings.load()).toMatchObject({ channel: 'stable', unlocked: false })
   await writeFile(settings.path, JSON.stringify({ version: '1', updates: { channel: 'nightly' } }))
-  expect(await settings.load()).toMatchObject({ channel: 'stable', unlocked: false })
+  expect(await settings.load()).toMatchObject({ channel: 'develop', unlocked: false })
   await settings.save('nightly', true)
   expect(await settings.load()).toMatchObject({ channel: 'nightly', unlocked: true })
 })
@@ -144,7 +144,7 @@ it('does not promote legacy unlock eligibility while saving a public channel', a
 })
 
 it('unlocks channel settings without changing the saved channel or config generation', async () => {
-  const settings = await fixture()
+  const settings = await fixture('branch')
   await writeFile(settings.path, JSON.stringify({
     version: '1', updates: { channel: 'nightly', allowTestAuthPopupWindow: true }, other: 4,
   }))

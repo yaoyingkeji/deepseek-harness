@@ -13,6 +13,15 @@ export type DesktopNotifyCategory =
 
 let cachedZh: boolean | undefined
 
+type DesktopNotifyInput = { category: DesktopNotifyCategory; title: string; body: string; sessionId?: string }
+type DesktopNotifyBridge = typeof globalThis & {
+  dshDesktop?: {
+    protocolVersion: number
+    notify?: (input: DesktopNotifyInput) => Promise<void>
+    notifyDismiss?: (sessionId?: string) => Promise<void>
+  }
+}
+
 /**
  * Send a desktop notification through the Electron preload bridge.
  *
@@ -34,23 +43,34 @@ export function desktopNotify(
   sessionId?: string,
 ): void {
   try {
-    if (cachedZh === undefined) {
-      const root = typeof document === 'undefined' ? undefined : document.documentElement
-      cachedZh = root === undefined
-        ? false
-        : (root.lang || navigator.language || 'en').toLowerCase().startsWith('zh')
-    }
-    const zh = cachedZh
-    void (globalThis as typeof globalThis & { dshDesktop?: { protocolVersion: number; notify?: (input: { category: DesktopNotifyCategory; title: string; body: string; sessionId?: string }) => Promise<void> } })
-      .dshDesktop?.notify?.({
-        category,
-        title: zh ? titleZh : titleEn,
-        body: zh ? bodyZh : bodyEn,
-        ...(sessionId === undefined ? {} : { sessionId }),
-      })
-  } catch {
+    deliverDesktopNotify(category, titleZh, bodyZh, titleEn, bodyEn, sessionId)
+  } catch (_error) {
     // ignore: notification delivery must never throw into the caller path
   }
+}
+
+function deliverDesktopNotify(
+  category: DesktopNotifyCategory,
+  titleZh: string,
+  bodyZh: string,
+  titleEn: string,
+  bodyEn: string,
+  sessionId?: string,
+): void {
+  if (cachedZh === undefined) {
+    const root = typeof document === 'undefined' ? undefined : document.documentElement
+    cachedZh = root === undefined
+      ? false
+      : (root.lang || navigator.language || 'en').toLowerCase().startsWith('zh')
+  }
+  const zh = cachedZh
+  void (globalThis as DesktopNotifyBridge)
+    .dshDesktop?.notify?.({
+      category,
+      title: zh ? titleZh : titleEn,
+      body: zh ? bodyZh : bodyEn,
+      ...(sessionId === undefined ? {} : { sessionId }),
+    })
 }
 
 /**
@@ -61,9 +81,8 @@ export function desktopNotify(
  */
 export function desktopNotifyDismiss(sessionId?: string): void {
   try {
-    void (globalThis as typeof globalThis & { dshDesktop?: { protocolVersion: number; notifyDismiss?: (sessionId?: string) => Promise<void> } })
-      .dshDesktop?.notifyDismiss?.(sessionId)
-  } catch {
+    void (globalThis as DesktopNotifyBridge).dshDesktop?.notifyDismiss?.(sessionId)
+  } catch (_error) {
     // ignore: notification dismiss must never throw into the caller path
   }
 }

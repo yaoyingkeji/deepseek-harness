@@ -8,7 +8,7 @@ import { DESKTOP_IPC, SCHEME, type DesktopCloseBehavior, type DesktopNotificatio
 import { PLATFORM_IPC } from './platform-ipc.ts'
 import { markDocumentPlatform, syncWindowFullscreen } from './preload-platform.ts'
 import { syncNativeTheme } from './preload-theme.ts'
-import { syncWindowsAppearance } from './preload-windows.ts'
+import { installWorkspaceCaption } from './preload-caption.ts'
 import { installMandatoryUpdateOverlay } from './preload-mandatory-overlay.ts'
 import { createDesktopBrowserBridge } from './preload-browser.ts'
 import type { FileDragHandle } from '@deepseek-ai/dsh-util-file-drag'
@@ -71,7 +71,9 @@ function createProductApi(): DshDesktopProductApi {
       channels: {
         get: () => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelGet) as Promise<DesktopChannelState>,
         set: channel => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelSet, channel) as Promise<DesktopChannelChangeResult>,
-        unlockNightly: (select?: boolean) => ipcRenderer.invoke(DESKTOP_IPC.updatesChannelUnlock, select) as Promise<DesktopChannelChangeResult>,
+        unlockNightly: (select = true) => (
+          ipcRenderer.invoke(DESKTOP_IPC.updatesChannelUnlock, select) as Promise<DesktopChannelChangeResult>
+        ),
         subscribe(listener) {
           const handle = (_event: Electron.IpcRendererEvent, state: DesktopChannelState): void => { listener(state) }
           ipcRenderer.on(DESKTOP_IPC.updatesChannelChanged, handle)
@@ -91,13 +93,13 @@ function createProductApi(): DshDesktopProductApi {
       set: behavior => ipcRenderer.invoke(DESKTOP_IPC.windowCloseBehaviorSet, behavior) as Promise<void>,
     },
     notify: input => ipcRenderer.invoke(DESKTOP_IPC.notify, input) as Promise<void>,
-    notifyDismiss: (sessionId) => ipcRenderer.invoke(DESKTOP_IPC.notifyDismiss, sessionId) as Promise<void>,
+    notifyDismiss: sessionId => ipcRenderer.invoke(DESKTOP_IPC.notifyDismiss, sessionId) as Promise<void>,
     notifications: {
       get: () => ipcRenderer.invoke(DESKTOP_IPC.notificationsGet) as Promise<DesktopNotificationSettings>,
       set: (category, enabled) => ipcRenderer.invoke(DESKTOP_IPC.notificationsSet, category, enabled) as Promise<void>,
       reset: () => ipcRenderer.invoke(DESKTOP_IPC.notificationsReset) as Promise<DesktopNotificationSettings>,
     },
-    setCurrentSession: (sessionId) => ipcRenderer.invoke(DESKTOP_IPC.setCurrentSession, sessionId) as Promise<void>,
+    setCurrentSession: sessionId => ipcRenderer.invoke(DESKTOP_IPC.setCurrentSession, sessionId) as Promise<void>,
     onNotifyAction(listener) {
       const handle = (_event: Electron.IpcRendererEvent, sessionId: string | undefined): void => { listener(sessionId) }
       ipcRenderer.on(DESKTOP_IPC.notifyAction, handle)
@@ -129,7 +131,7 @@ if (location.protocol === `${SCHEME}:` && location.hostname === 'app') {
     if (previous === null) body.removeAttribute('tabindex')
     else body.setAttribute('tabindex', previous)
   })
-  syncWindowsAppearance()
+  installWorkspaceCaption()
   if (process.platform === 'win32') installMandatoryUpdateOverlay()
   contextBridge.exposeInMainWorld('__DSH_DIRECTORY_PICKER__', {
     pick: () => ipcRenderer.invoke(DESKTOP_IPC.directoryPick) as Promise<string | null>,

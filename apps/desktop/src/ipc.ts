@@ -53,12 +53,11 @@ export const DESKTOP_IPC = {
   setCurrentSession: 'dsh-desktop:set-current-session',
   nativeThemeSet: 'dsh-desktop:native-theme-set',
   windowFullscreen: 'dsh-desktop:window-fullscreen',
-  windowMaximized: 'dsh-desktop:window-maximized',
-  windowMinimize: 'dsh-desktop:window-minimize',
-  windowToggleMaximize: 'dsh-desktop:window-toggle-maximize',
-  windowClose: 'dsh-desktop:window-close',
   windowsAppearance: 'dsh-desktop:windows-appearance',
+  linuxMaximized: 'dsh-desktop:linux-maximized',
+  linuxCaption: 'dsh-desktop:linux-caption',
   windowsMenu: 'dsh-desktop:windows-menu',
+  terminalSelectAll: 'dsh-desktop:terminal-select-all',
   sharedTexture: 'dsh-desktop:shared-texture',
   sharedTextureImported: 'dsh-desktop:shared-texture-imported',
   sharedTextureReleased: 'dsh-desktop:shared-texture-released',
@@ -137,7 +136,12 @@ export type DesktopNotificationCategory = 'approval' | 'question' | 'job' | 'sub
  * sends notifications even for non-current sessions; `trayFlash` makes the
  * tray icon flash on notifications.
  */
-export type DesktopNotificationSettings = Record<DesktopNotificationCategory, boolean> & { focused: boolean; nonCurrentSession: boolean; trayFlash: boolean; sticky: Record<DesktopNotificationCategory, boolean> }
+export type DesktopNotificationSettings = Record<DesktopNotificationCategory, boolean> & {
+  focused: boolean
+  nonCurrentSession: boolean
+  trayFlash: boolean
+  sticky: Record<DesktopNotificationCategory, boolean>
+}
 
 /** Localized notification payload sent by the web client. */
 export interface DesktopNotifyInput {

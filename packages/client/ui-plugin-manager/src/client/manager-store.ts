@@ -1165,26 +1165,22 @@ export class PluginManagerController {
         this.rerun = false
         const generation = ++this.generation
         if (this.getSnapshot().status === 'idle') this.patch({ status: 'loading' })
-        // The manager Remote is mounted whether or not the Host manages a
-        // profile; the inventory says whether it does.
-        const inventory = await this.ctx.remote.pluginInventory.list()
-        if (generation !== this.generation) return
-        if (!inventory.ok) {
-          this.patch({ status: 'error' })
-          continue
-        }
-        if (inventory.value.managementAvailable !== true) {
-          this.hasCachedInventory = false
-          this.patch({ status: 'unavailable', packages: [] })
-          continue
-        }
         const [bundles, plugins] = await Promise.all([
-          this.ctx.remote.pluginManager.listBundles(),
+          this.ctx.remote.pluginManager.listBundles({}),
           this.ctx.remote.pluginManager.listPlugins(),
         ])
         if (generation !== this.generation) return
         if (!bundles.ok || !plugins.ok) {
-          this.patch({ status: 'error' })
+          // A refused manager read does not say whether the Host runs the plugin manager; the inventory does. It is read
+          // only here because every inventory call reads each plugin's display metadata from disk.
+          const inventory = await this.ctx.remote.pluginInventory.list()
+          if (generation !== this.generation) return
+          if (inventory.ok && inventory.value.managementAvailable !== true) {
+            this.hasCachedInventory = false
+            this.patch({ status: 'unavailable', packages: [] })
+          } else {
+            this.patch({ status: 'error' })
+          }
           continue
         }
         this.hasCachedInventory = true
@@ -1512,21 +1508,25 @@ export class PluginManagerController {
   private notifyHiddenInstall(outcome: Extract<ManagerNotice, { kind: 'install' }>['outcome']): void {
     if (!this.getSnapshot().install.open) {
       this.patch({ notice: { kind: 'install', outcome, seq: ++this.noticeSeq } })
-      void this.desktopNotify(outcome)
+      this.desktopNotify(outcome)
     }
   }
 
   /** Send a desktop notification for a completed or failed background install. */
   private desktopNotify(outcome: Extract<ManagerNotice, { kind: 'install' }>['outcome']): void {
     try {
-      const subject = this.getSnapshot().install.subject
-      const name = subject?.name ?? subject?.spec ?? 'plugin'
-      if (outcome === 'done') {
-        sendDesktopNotify('plugin', '插件安装完成', `${name} 已安装`, 'Plugin installed', `${name} installed`)
-      } else if (outcome === 'failed' || outcome === 'unconfirmed' || outcome === 'unknown') {
-        sendDesktopNotify('plugin', '插件安装失败', `${name} 安装失败`, 'Plugin installation failed', `${name} installation failed`)
-      }
-    } catch { /* ignore: notification delivery must never throw into the caller path */ }
+      this.sendInstallNotification(outcome)
+    } catch (_error) { /* ignore: notification delivery must never throw into the caller path */ }
+  }
+
+  private sendInstallNotification(outcome: Extract<ManagerNotice, { kind: 'install' }>['outcome']): void {
+    const subject = this.getSnapshot().install.subject
+    const name = subject?.name ?? subject?.spec ?? 'plugin'
+    if (outcome === 'done') {
+      sendDesktopNotify('plugin', '插件安装完成', `${name} 已安装`, 'Plugin installed', `${name} installed`)
+    } else if (outcome === 'failed' || outcome === 'unconfirmed' || outcome === 'unknown') {
+      sendDesktopNotify('plugin', '插件安装失败', `${name} 安装失败`, 'Plugin installation failed', `${name} installation failed`)
+    }
   }
 
   /**

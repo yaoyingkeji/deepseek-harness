@@ -258,8 +258,11 @@ describe('ui-schedule browser half', () => {
     let onChanged: (() => void) | undefined
     const unsubscribe = vi.fn()
     const subscribe = vi.fn((event: string, listener: () => void) => {
-      expect(event).toBe('schedule/changed')
-      onChanged = listener
+      if (event === 'schedule/changed') {
+        onChanged = listener
+      } else {
+        expect(event).toBe('schedule/reminder-delivered')
+      }
       return unsubscribe
     })
     const ctx = await baseContext({ schedule: { catalog: list, edit: remove }, $on: subscribe })

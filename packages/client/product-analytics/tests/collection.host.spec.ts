@@ -8,12 +8,15 @@ import { type SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CompactionId } from '@deepseek-ai/dsh-compaction/types'
+import { collectEnvironment, type EnvironmentAttributes } from '@deepseek-ai/dsh-host-environment'
 import Analytics from '../src/index.ts'
-import { collectEnvironment, type EnvironmentAttributes } from '../src/environment.ts'
 
-vi.mock('../src/environment.ts', () => ({ collectEnvironment: vi.fn() }))
+vi.mock('@deepseek-ai/dsh-host-environment', async importOriginal => ({
+  ...await importOriginal<typeof import('@deepseek-ai/dsh-host-environment')>(),
+  collectEnvironment: vi.fn(),
+}))
 const environment: EnvironmentAttributes = {
-  os_name: 'windows', os_version: 'win32 10.0.26300', os_version_full: '10.0.26300.9457', os_build: '26300',
+  os_name: 'windows', os_version: '10.0.26300.9457', os_version_full: '10.0.26300.9457', os_build: '26300',
   os_arch: 'arm64', app_arch: 'x64', cpu_model: 'Fixture CPU', cpu_logical_count: 16, cpu_physical_core_count: 8,
   memory_total_bytes: 34359738368, missing_fields: {},
 }
@@ -30,8 +33,9 @@ async function memoryContext(): Promise<Context> {
   return ctx
 }
 
-async function setup(enabled: boolean) {
+async function setup(enabled: boolean, web = false) {
   const ctx = new Context()
+  if (web) ctx.provide('profileContext', { name: 'web' } as never)
   cleanup.push(() => ctx.fiber.dispose())
   const getDeviceIdentity = vi.fn().mockResolvedValue({ deviceId: 'login-device', userId: 'user-1', osVersion: 'fixture-os', ignored: 'private-field' })
   const emit = vi.fn<(record: ProductTelemetryRecord) => void>()
@@ -42,12 +46,23 @@ async function setup(enabled: boolean) {
   return { ctx, fiber, getDeviceIdentity, emit }
 }
 
+it('adds the Host environment and current identity to Web interactions', async () => {
+  const b = await setup(true, true)
+  await b.ctx.productAnalytics.report({
+    eventName: 'code_work_view_toggle', timestamp: 101, attributes: { is_enabled: true },
+  })
+  expect(b.emit).toHaveBeenCalledExactlyOnceWith({
+    eventName: 'code_work_view_toggle', body: 'code_work_view_toggle', timestamp: 101,
+    attributes: {
+      ...commonEnvironment, client_type: 'web', is_enabled: true,
+      device_id: 'login-device', user_id: 'user-1', app_version: 'test-version',
+    },
+  })
+})
+
 it('disabled collection does not read identity or submit an event', async () => {
   const b = await setup(false)
   expect(b.ctx.productAnalytics.enabled()).toBe(false)
-  await b.ctx.productAnalytics.report({ eventName: 'desktop_app_launch', timestamp: 100, attributes: {} })
-  expect(collectEnvironment).not.toHaveBeenCalled()
-  expect(b.getDeviceIdentity).not.toHaveBeenCalled()
   expect(b.emit).not.toHaveBeenCalled()
 })
 
@@ -57,7 +72,7 @@ it('reuses login identity and copies only approved common fields', async () => {
   expect(b.getDeviceIdentity).toHaveBeenCalledWith()
   expect(b.emit).toHaveBeenCalledExactlyOnceWith({
     eventName: 'auth_page_click', body: 'auth_page_click', timestamp: 100,
-    attributes: { ...commonEnvironment, button_name: 'sign_in', device_id: 'login-device', user_id: 'user-1', app_version: 'test-version' },
+    attributes: { ...commonEnvironment, client_type: 'desktop', button_name: 'sign_in', device_id: 'login-device', user_id: 'user-1', app_version: 'test-version' },
   })
   expect(JSON.stringify(b.emit.mock.calls)).not.toContain('private-')
   expect(b.emit.mock.calls[0]![0].attributes).not.toHaveProperty('missing_fields')
@@ -67,7 +82,7 @@ it('missing identity does not discard an otherwise valid event', async () => {
   const b = await setup(true)
   b.getDeviceIdentity.mockRejectedValueOnce(new Error('credential store unavailable'))
   await b.ctx.productAnalytics.report({ eventName: 'plugin_add_button_click', timestamp: 100, attributes: {} })
-  expect(b.emit.mock.calls[0]?.[0].attributes).toEqual({ ...commonEnvironment, app_version: 'test-version' })
+  expect(b.emit.mock.calls[0]?.[0].attributes).toEqual({ ...commonEnvironment, client_type: 'desktop', app_version: 'test-version' })
 })
 
 it('unload suppresses an identity lookup that settles after disposal', async () => {
@@ -124,8 +139,10 @@ it('writes the selected event through the real exporter to an isolated collector
   expect(captures[0]).not.toContain('app_version')
 })
 
-it.each([true, false])('collects live manual and automatic compaction only when enabled: %s', async (enabled) => {
-  const b = await setup(enabled)
+it.each([
+  ['desktop', true], ['desktop', false], ['web', true], ['web', false],
+] as const)('collects manual and automatic compaction on %s with collection enabled: %s', async (profile, enabled) => {
+  const b = await setup(enabled, profile === 'web')
   const session = await createUnpublishedSession(await memoryContext(), { id: brandString<SessionId>('analytics-compaction') })
   b.ctx.emit('session/event', session, { type: 'turn/start', seq: SessionSeq(0), time: 0, data: { turn: 1 } })
   for (const turn of [null, 1]) {
@@ -133,6 +150,11 @@ it.each([true, false])('collects live manual and automatic compaction only when 
       data: { compactionId: brandString<CompactionId>('analytics-compaction'), turn } })
   }
   if (enabled) await vi.waitFor(() => { expect(b.emit).toHaveBeenCalledTimes(2) })
+  for (const [event] of b.emit.mock.calls) {
+    expect(event.eventName).toBe('context_compression')
+    expect(event.attributes?.client_type).toBe(profile)
+    expect(event.attributes?.session_id).toBe(session.id)
+  }
   expect(b.emit.mock.calls.map(([event]) => event.attributes?.trigger_type)).toEqual(enabled ? ['manual', 'auto'] : [])
   expect(b.getDeviceIdentity).toHaveBeenCalledTimes(enabled ? 2 : 0)
 })

@@ -51,15 +51,15 @@ export const DESKTOP_LINUX_RELEASE_NOTES_ENV = 'DSH_DESKTOP_LINUX_RELEASE_NOTES'
 /** Default release notes embedded in the Linux update feed metadata. */
 export const LINUX_UPDATE_RELEASE_NOTES = `linux-custom-titlebar 分支更新
 
-基于上游 v0.2.3-alpha.3（841f76d3）进行分支优化修改；Deepin v25 回归验证待重新构建，其它系统需自行测试。Linux 打包层已关闭仅支持 macOS/Windows 的上游强制更新策略。
+已合并上游 v0.3.0-rc.3：Linux 桌面原生能力（自定义标题栏、「应用/编辑」菜单、无边框窗口、系统托盘、AppImage 桌面入口与 dsh 命令安装、设置存储迁移）由上游实现并跟随上游演进；Deepin v25 回归验证待重新构建，其它系统需自行测试。本分支打包默认关闭上游强制更新策略（DSH_DESKTOP_MANDATORY_UPDATE_POLICY=0），不修改上游运行时策略。
 
-- 自定义标题栏：「应用 / 编辑」菜单内嵌标题栏，节约屏幕高度
-- 去除原生菜单栏，移除多余的 Toggle Developer Tools 调试项
-- 系统托盘：窗口关闭后驻留后台，托盘图标可「显示窗口 / 退出」；收到通知时图标闪烁（可开关）
+本分支特性：
+- 系统托盘增强：明暗主题图标随系统切换，收到通知时图标闪烁（可开关）
 - 关闭行为可配置：点击 X 后「隐藏到托盘（默认）/ 退出应用」
 - 桌面通知（10 类）：审核请求、模型提问、后台任务、子代理结束、凭证需要、远程接入、新会话、插件操作、定时提醒、Goal 状态；每类独立开关，含「聚焦时不弹出」「非当前会话不弹出」「托盘闪烁」全局开关
-- 自动更新：AppImage 自动下载安装；branch 源只检查本源，nightly/stable 仅 Linux 回退上游
-- Office：官方 @deepseek-ai/libreoffice-kit@0.2.4（linux-x64-glibc），缺失原生引擎时报错，不回退 WASM`
+- 更新渠道：默认耀影科技更新源（branch，只检查本源，不回退上游）；nightly/stable 仅 Linux 在无新版本时回退检查上游
+- deb 安装包：AppImage 之外同步构建 .deb，支持 dpkg 系统安装
+- Office：官方 @deepseek-ai/libreoffice-kit@0.2.5（linux-x64-glibc），缺失原生引擎时报错，不回退 WASM`
 
 /**
  * Resolve the Linux auto-update feed: the fork's stable GitHub release
@@ -113,13 +113,11 @@ export function createElectronBuilderConfig(
   if (skipNotarization && (unsigned || resolvedPlatform !== 'darwin')) throw new Error('Skipping notarization requires a signed macOS build')
   const packagesMacOS = targetPlatform === 'darwin' || (targetPlatform === undefined && hostPlatform === 'darwin')
   const packagesWindows = resolvedPlatform === 'win32'
-  // Upstream's mandatory policy supports only macOS and Windows. Linux builds opt out
-  // at packaging time by default; set DSH_DESKTOP_MANDATORY_UPDATE_POLICY=1 only for
-  // explicit debugging. Upstream macOS/Windows behavior is unchanged.
+  // This branch's feed is outside upstream's mandatory-policy service, so Linux builds
+  // carry no policy unless DSH_DESKTOP_MANDATORY_UPDATE_POLICY=1; 0 disables it everywhere.
   const policyDisabled = env[DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV] === '0'
     || (resolvedPlatform === 'linux' && env[DESKTOP_MANDATORY_POLICY_OPT_OUT_ENV] !== '1')
-    || (packagesMacOS && unsigned)
-  const policy = policyDisabled ? undefined : resolveDesktopPolicyEnvironment(env)
+  const policy = unsigned || policyDisabled ? undefined : resolveDesktopPolicyEnvironment(env)
   if (resolvedPlatform === 'win32') installWindowsDirectoryInstaller()
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
@@ -129,7 +127,7 @@ export function createElectronBuilderConfig(
   let dshDestination
   let windowsCode = []
   const receiverBase = `lib/native/${resolvedPlatform}-${resolvedArch}/frame-forwarding`
-  const unpack = [`${receiverBase}.json`, '**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
+  const unpack = [`${receiverBase}.json`, '**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@deepseek-ai/node-addon-system-linux-x64/bin/landlock-run', '**/@vscode/ripgrep-*/bin/rg',
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,
     // Upstream's generic template omits the glibc ABI suffix used by the official Linux kit.
     ...(resolvedPlatform === 'linux'
@@ -140,7 +138,10 @@ export function createElectronBuilderConfig(
     '**/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*',
     // Windows starts the Computer Use helper from its publish directory, where the executable reads the
     // configuration files beside it from disk. ASAR entries are invisible to that process.
-    '**/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/**/*']
+    '**/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/**/*',
+    // The animator reads the files its build leaves beside it from disk: the border shader on macOS, and its
+    // configuration file on Windows.
+    '**/node_modules/@deepseek-ai/dsh-cua-animations/native/bin/**/*']
   const windowsSigner = packagesWindows && !unsigned
     ? createWindowsTokenSigner({
         certificateFile: env.DSH_DESKTOP_WINDOWS_CER_FILE,
@@ -187,6 +188,7 @@ export function createElectronBuilderConfig(
     productName: 'DeepSeek Harness',
     // The default copyright uses author.name; this line names the product instead.
     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
+    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
     // Embed the branch release notes in the update feed metadata so the
     // update prompt can show what changed in each release.
     ...(update === undefined ? {} : {
@@ -196,15 +198,9 @@ export function createElectronBuilderConfig(
       },
     }),
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
-    // The shared template keeps upstream's official naming for macOS/Windows.
-    artifactName: `deepseek-harness-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
-    // Linux AppImage follows the official release naming
-    // (`deepseek-harness-<version>-linux-x64.AppImage`). electron-builder expands
-    // `${arch}` to `x86_64` for AppImage, so use the target's `x64`/`arm64` name
-    // instead. Debian keeps its native `_<version>_amd64.deb` convention.
-    appImage: {
-      artifactName: `deepseek-harness-\${version}-linux-${resolvedArch}${output.suffix}.\${ext}`,
-    },
+    // The shared template keeps upstream's official naming for macOS/Windows; electron-builder
+    // expands `${arch}` to `x86_64` for AppImage, matching the update feed payload name.
+    // Debian keeps its native `_<version>_amd64.deb` convention.
     deb: {
       // `debVersion` is embedded at config load time; `${arch}` and `${ext}` remain
       // electron-builder macros and are expanded per target.
@@ -362,12 +358,17 @@ export function createElectronBuilderConfig(
       },
       target: ['nsis'],
     },
+    // The static AppImage runtime avoids libfuse2. Recheck first launch as a regular user after upgrades.
+    ...(resolvedPlatform === 'linux' ? { toolsets: { appimage: '1.0.3' } } : {}),
     linux: {
+      syncDesktopName: true,
+      executableName: 'deepseek-harness',
+      executableArgs: [],
+      // Directory of per-size PNGs; deb and the taskbar pick the closest size.
       icon: fileURLToPath(new URL('../resources/icons', import.meta.url)),
       category: 'Development',
       maintainer: 'DeepSeek AI',
       synopsis: 'Desktop shell for a bundled dsh runtime and external plugins',
-      executableName: 'deepseek-harness',
       desktop: {
         entry: {
           StartupWMClass: 'deepseek-ai-dsh-desktop',

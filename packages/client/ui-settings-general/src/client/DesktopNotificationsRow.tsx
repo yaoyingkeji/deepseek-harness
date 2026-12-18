@@ -95,7 +95,7 @@ export function DesktopNotificationsRow({ bridge, t }:
     setSettings(next)
     Promise.all([
       ...CATEGORIES.map(category => bridge.set(category, target)),
-      ...CATEGORIES.map(category => bridge.set(`sticky:${category}` as DesktopNotificationSwitchKey, target)),
+      ...CATEGORIES.map(category => bridge.set(`sticky:${category}`, target)),
     ]).catch(() => {
       setFailed(true)
       setSettings(previous)
@@ -113,6 +113,10 @@ export function DesktopNotificationsRow({ bridge, t }:
       setSettings(previous)
     }).finally(() => { setBusy(false) })
   }
+  const change = (category: DesktopNotificationSwitchKey) => (next: boolean): void => { setEnabled(category, next) }
+  const focusedChange = change(FOCUSED_KEY)
+  const nonCurrentSessionChange = change(NON_CURRENT_SESSION_KEY)
+  const trayFlashChange = change(TRAY_FLASH_KEY)
   return <div className={css.section}>
     <div className={css.heading}>
       <div className={css.titleRow}>
@@ -122,11 +126,11 @@ export function DesktopNotificationsRow({ bridge, t }:
         </div>
         <div className={css.toggleGroup}>
           <button type="button" className={css.allToggle} disabled={busy}
-            onClick={() => { void applyAll() }}>
+            onClick={() => { applyAll() }}>
             {allOn ? t('notifications.allOff') : t('notifications.allOn')}
           </button>
           <button type="button" className={css.allToggle} disabled={busy}
-            onClick={() => { void restoreDefaults() }}>
+            onClick={() => { restoreDefaults() }}>
             {t('notifications.restoreDefaults')}
           </button>
         </div>
@@ -142,7 +146,7 @@ export function DesktopNotificationsRow({ bridge, t }:
         <div className={css.warning}>{t('notifications.focusedWarning')}</div>
       </div>
       <Switch checked={settings[FOCUSED_KEY]} disabled={busy} label={t('notifications.focused')}
-        onChange={(next) => { setEnabled(FOCUSED_KEY, next) }} />
+        onChange={focusedChange} />
     </div>
     <div className={css.row} key={NON_CURRENT_SESSION_KEY}>
       <div className={css.labels}>
@@ -152,7 +156,7 @@ export function DesktopNotificationsRow({ bridge, t }:
         </div>
       </div>
       <Switch checked={settings[NON_CURRENT_SESSION_KEY]} disabled={busy} label={t(`notifications.${NON_CURRENT_SESSION_KEY}`)}
-        onChange={(next) => { setEnabled(NON_CURRENT_SESSION_KEY, next) }} />
+        onChange={nonCurrentSessionChange} />
     </div>
     <div className={css.row} key={TRAY_FLASH_KEY}>
       <div className={css.labels}>
@@ -162,7 +166,7 @@ export function DesktopNotificationsRow({ bridge, t }:
         </div>
       </div>
       <Switch checked={settings[TRAY_FLASH_KEY]} disabled={busy} label={t(`notifications.${TRAY_FLASH_KEY}`)}
-        onChange={(next) => { setEnabled(TRAY_FLASH_KEY, next) }} />
+        onChange={trayFlashChange} />
     </div>
     <div className={css.categoryHeader}>
       <div className={css.headerLeft}>{t('notifications.title')}</div>
@@ -182,14 +186,14 @@ export function DesktopNotificationsRow({ bridge, t }:
         </div>
         <div className={css.catSwitch}>
           <Switch checked={settings[category]} disabled={busy} label={t(`notifications.${category}`)}
-            onChange={(next) => { setEnabled(category, next) }} />
+            onChange={change(category)} />
         </div>
         <div className={css.catRight}>
           <Switch
             checked={settings.sticky[category] && settings[category]}
             disabled={busy || !settings[category]}
             label={t('notifications.sticky')}
-            onChange={(next) => { setEnabled(`sticky:${category}` as `sticky:${typeof category}`, next) }}
+            onChange={change(`sticky:${category}`)}
           />
         </div>
       </div>

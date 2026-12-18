@@ -15,7 +15,7 @@ import type {
   AssistantMessageNode, ChatFlowHookContext, ChatFlowOwnerProps, ChatFlowSlotProps,
   ChatNode, ChatNodeHookContext, ChatNodeOwnerProps, ChatSnapshot, UserActionOwnerProps, UserBeforeOwnerProps,
   ChatViewSlotProps, CommandNode, CompactionSummaryNode, ContextMessageNode, ConversationNode,
-  LegacyConversationSlice, ModelRetryNode, StartedToolCall, SteeringMessageNode,
+  ModelRetryNode, StartedToolCall, SteeringMessageNode,
   ToolCallBlock, ToolResultNode, TurnErrorNode, TurnMaxTokensNode,
   TranscriptViewMode, UserContentInput, UserMessageNode,
 } from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -57,7 +57,7 @@ import { formatRunDuration as durationParts } from '../src/client/chat/message-c
 import { ChatSnapshotBuilder } from '../src/client/conversation-nodes/chat-snapshot-builder.ts'
 import { ProcessState } from '../src/client/conversation-nodes/process-groups.ts'
 import type { TurnProcessSpec } from '../src/client/contract/turn-process.ts'
-import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
+import { chatSnapshotFixture, type ChatFixtureInput } from './chat-snapshot-fixture.client.ts'
 import { installTurnNavigatorObserver } from './turn-navigator-fixture.ts'
 import { renderReasoningSlot } from './reasoning-component-fixture.tsx'
 import { createUserContentFixture } from './user-content-component-fixture.tsx'
@@ -140,18 +140,18 @@ function makeSessionSource(init: Partial<TestSessionSnapshot> = {}) {
   }
 }
 
-type ChatSlice = Partial<LegacyConversationSlice> & {
-  readonly turnUsages?: NonNullable<Parameters<typeof chatSnapshotFixture>[0]>['turnUsages']
-}
+type ChatSlice = Omit<ChatFixtureInput, 'turnEndReasons'>
 type HarnessUpdate = ChatSlice & Partial<TestSessionSnapshot> & { readonly chat?: ChatSnapshot }
 
 /** Scripted Chat target source, independent from Session lifecycle state. */
 function makeChatSource(init: ChatSlice = {}, snapshot?: ChatSnapshot) {
-  let snap = snapshot ?? chatSnapshotFixture(init)
+  let input = init
+  let snap = snapshot ?? chatSnapshotFixture(input)
   const subs = new Set<() => void>()
   return {
     set: (next: ChatSlice) => {
-      snap = chatSnapshotFixture({ ...snap.legacy, ...next }, snap)
+      input = { ...input, ...next }
+      snap = chatSnapshotFixture(input, snap)
       for (const fn of [...subs]) fn()
     },
     replace: (next: ChatSnapshot) => {
@@ -177,7 +177,7 @@ const user = (seq: number, text: string): UserMessageNode => ({
 })
 const userInTurn = (seq: number, text: string, turn: number): ConversationNode => ({
   ...user(seq, text),
-  // The production Location index owns this association. The legacy fixture
+  // The production Location index owns this association. The component fixture
   // accepts the extra coordinate so component tests can build the same view.
   turn,
 } as unknown as ConversationNode)
@@ -234,10 +234,10 @@ const compaction = (over: Partial<CompactionSummaryNode> = {}): CompactionSummar
   ...over,
 })
 
-/** Empty sessions-list hook for the global standard-kit seat. */
-function emptySessions() {
+/** Sessions-list hook for the global standard-kit seat: empty, or the rows a test lists. */
+function listedSessions(byId: SessionListState['byId'] = {}) {
   const store = createSnapshotStore<SessionListState>(
-    { ids: [], byId: {}, phase: 'ready', projectionsBySession: {} })
+    { ids: Object.keys(byId) as SessionId[], byId, phase: 'ready', projectionsBySession: {} })
   return bindSnapshotSelector(store)
 }
 
@@ -391,6 +391,7 @@ function makeHarness(
   init: HarnessUpdate = {},
   sessionOverrides: Partial<TestSessionSnapshot> = {},
   chatSnapshot?: ChatSnapshot,
+  listed: SessionListState['byId'] = {},
 ) {
   const {
     chat: initialChat, nodes, partial, runningCalls, turnTimings, turnEnds, turnUsages,
@@ -553,7 +554,7 @@ function makeHarness(
     useChatGroup,
     useConversation: bindSnapshotSelector(conversation),
     useTrajectory: (() => { throw new Error('unused') }),
-    useSessions: emptySessions(),
+    useSessions: listedSessions(listed),
     useSessionRetainInfo: () => undefined,
     useContextMenu: contextMenuHook(),
     ...responsiveHooks(), ...themeHooks(),
@@ -1543,6 +1544,23 @@ describe('ChatView', () => {
     const preview = view.getByRole('tooltip')
     expect(preview.textContent).toContain('first prompt')
     expect(preview.textContent).toContain('first response')
+  })
+
+  it('returns focus to the transcript only when the focused rail becomes hidden', async () => {
+    const h = makeHarness({ nodes: [userInTurn(1, 'first prompt', 1), userInTurn(2, 'second prompt', 2)] })
+    const view = render(<h.ChatView {...h.props} />)
+    const rail = view.getByRole('navigation')
+    const mark = await view.findByRole('button', { name: '跳转到第 1 轮' })
+    act(() => { mark.focus(); mark.blur() })
+    expect(document.activeElement).toBe(document.body)
+
+    act(() => {
+      mark.focus()
+      rail.style.display = 'none'
+      mark.blur()
+    })
+    expect(document.activeElement?.contains(view.getByText('second prompt'))).toBe(true)
+    expect(document.activeElement).not.toBe(document.body)
   })
 
   it('jumps to a turn anchor and reflows stable marks after an older page arrives', async () => {
@@ -3404,8 +3422,9 @@ describe('ChatView', () => {
     { grouped: false, manualOpen: false }, { grouped: false, manualOpen: true },
     { grouped: true, manualOpen: false }, { grouped: true, manualOpen: true },
   ])('retains paged Turn visibility before and after loading its start (grouped=$grouped, open=$manualOpen)', ({ grouped, manualOpen }) => {
+    const loaded = [reasoningAssistant(2, 'loaded reasoning'), toolResult(3, 'partial'), assistant(4, 'loaded final answer', 1, 2)]
     const source = chatSnapshotFixture({
-      nodes: [reasoningAssistant(2, 'loaded reasoning'), toolResult(3, 'partial'), assistant(4, 'loaded final answer', 1, 2)],
+      nodes: loaded,
       turnEnds: new Map([[1, 5]]),
     })
     const ended = source.timeline.turns.get(1)
@@ -3458,7 +3477,7 @@ describe('ChatView', () => {
     let paged = ended
     act(() => {
       older = chatSnapshotFixture({
-        nodes: [reasoningAssistant(1, 'earlier loaded reasoning'), ...source.legacy.nodes],
+        nodes: [reasoningAssistant(1, 'earlier loaded reasoning'), ...loaded],
         turnEnds: new Map([[1, 5]]),
       }, source)
       const turn = older.timeline.turns.get(1)
@@ -3695,12 +3714,10 @@ describe('ChatView', () => {
   it('the settled footer shows usage only in Detailed mode', () => {
     const first: AssistantMessageNode = {
       kind: 'assistant', seq: 2, time: 2_000, turn: 1, step: 1, blocks: [{ kind: 'text', text: 'mid' }],
-      timing: { stepStartTime: 1_000, firstTokenTime: 2_200, completedTime: 5_200 },
       usage: { outputTokens: 40 },
     }
     const second: AssistantMessageNode = {
       kind: 'assistant', seq: 16, time: 16_000, turn: 1, step: 2, blocks: [{ kind: 'text', text: 'final' }],
-      timing: { stepStartTime: 10_000, firstTokenTime: 10_200, completedTime: 12_200 },
       usage: { outputTokens: 60 },
     }
     const h = makeHarness({
@@ -3756,7 +3773,6 @@ describe('ChatView', () => {
   it('withholds the usage-details trigger when turn usage is outside the window', () => {
     const settled: AssistantMessageNode = {
       kind: 'assistant', seq: 2, time: 2_000, turn: 1, step: 1, blocks: [{ kind: 'text', text: 'answer' }],
-      timing: { stepStartTime: 1_000, firstTokenTime: 2_200, completedTime: 5_200 },
       usage: { outputTokens: 40 },
     }
     const h = makeHarness({
@@ -3774,7 +3790,6 @@ describe('ChatView', () => {
   it('withholds ttft and throughput while the turn is still running', () => {
     const settled: AssistantMessageNode = {
       kind: 'assistant', seq: 2, time: 2_000, turn: 1, step: 1, blocks: [{ kind: 'text', text: 'answer' }],
-      timing: { stepStartTime: 1_000, firstTokenTime: 1_500, completedTime: 2_000 },
       usage: { outputTokens: 10 },
     }
     const h = makeHarness({
@@ -3846,6 +3861,20 @@ describe('ChatView', () => {
     expect(inherited.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(separator.compareDocumentPosition(own) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(separator.querySelector('[data-icon="dsw-icon-branch-outline-regular"]')).not.toBeNull()
+  })
+
+  it('draws no divider in a rewind child, whose inherited history is its own', () => {
+    const base = chatSnapshotFixture({ nodes: [user(1, 'inherited question'), user(3, 'own question')] })
+    const divider: ChatNode<'inherited-history'> = {
+      key: 'fixture:inherited-history', id: 'inherited-history', target: 'chat', kind: 'inherited-history',
+      anchorSeq: 2, visibility: 'visible', location: { kind: 'session' }, data: {},
+    }
+    const chat = new ChatSnapshotBuilder().replace({ nodes: [...base.nodes.values(), divider], timeline: base.timeline })
+    const h = makeHarness({}, {}, chat, { [SID]: { id: SID, origin: 'rewind', parentId: 'source' as SessionId } as SessionListState['byId'][SessionId] })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.queryByRole('separator', { name: '以上为继承的历史消息' })).toBeNull()
+    view.getByText('inherited question')
+    view.getByText('own question')
   })
 
   it('requests no older pages and keeps the whole-log outline out of the rail while inherited history is folded', async () => {

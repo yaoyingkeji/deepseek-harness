@@ -20,7 +20,7 @@ import { subagentIdentityProjectionDefinition } from '@deepseek-ai/dsh-subagent/
 import { describe, expect, it, vi } from 'vitest'
 import { ApiSessionAgentController } from '../src/agent.ts'
 import { SessionCommandController } from '../src/commands.ts'
-import { MemorySessionDataService, unsupportedModel, createInboxStub, createLiveSession, createUnpublishedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { MemorySessionDataService, unsupportedModel, createInboxStub, createLiveSession, createUnpublishedSession, registerTestAgent } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { installSessionReadTestServices } from './test-remote.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -106,7 +106,7 @@ async function commandHarness(
     followup: vi.fn(),
     cancel,
   } satisfies Agent
-  await ctx.agents.register(agent)
+  await registerTestAgent(ctx, agent)
   ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
   ctx.provide('agentDefaultModel', {
     currentSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
@@ -311,6 +311,19 @@ describe('Session queue commands', () => {
     // Ordering proves the removal happened before delivery rather than after.
     expect(inbox.nextTurn).toEqual([second, first])
     expect(inbox.nextStep).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
+  it('fails the ownership check with the thrown value of a stopped subagent unit', async () => {
+    const { ctx, controller, agent, inbox } = await commandHarness('continuable')
+    const queued = createUserMessage({ content: [{ type: 'text', text: 'queued' }], source: { kind: 'user' } })
+    inbox.append('next-turn', queued)
+    const failure = new Error('subagent unit stopped')
+    vi.spyOn(ctx.sessionProjections, 'getProjections').mockReturnValue({ asOfSeq: -1, values: {}, meta: {}, error: failure })
+    await expect(controller.updateQueue({
+      sessionId: agent.id, itemId: queued.id, action: { kind: 'remove' },
+    })).rejects.toBe(failure)
+    expect(inbox.nextTurn).toEqual([queued])
     await ctx.fiber.dispose()
   })
 

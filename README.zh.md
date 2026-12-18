@@ -10,7 +10,7 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 ## 仓库说明
 
-> 本仓库是 DeepSeek Harness 的 Deepin v25 桌面端优化修改版，已合并上游 `841f76d3` 的功能与历史；Deepin v25 回归验证待重新构建后进行，其他 Linux 系统需自行测试。
+> 本仓库是 DeepSeek Harness 的 Deepin v25 桌面端优化修改版，已合并上游 `v0.3.0-rc.3`（提交 `d87fa15ef2`）的功能与历史；Deepin v25 回归验证待重新构建后进行，其他 Linux 系统需自行测试。
 
 | 分支 | 用途 | 构建产物 |
 |------|------|----------|
@@ -21,16 +21,16 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 | 项目 | 状态 |
 |------|------|
-| **上游最新版本** | `v0.2.3-alpha.4`（`dsh-v0.2.3-alpha.4`） |
+| **上游最新版本** | `v0.3.0-rc.3`（`dsh-v0.3.0-rc.3`） |
 | **上游同步** | ✅ 已同步，0 commits behind |
-| **Linux桌面版发行包**（`linux-custom-titlebar`） | ✅ `dsh-v0.2.3-alpha.4.20261209.529-Linux` |
-| **自动更新源** | ✅ `linux-latest` → `dsh-v0.2.3-alpha.4.20261209.529-Linux` |
+| **Linux桌面版发行包**（`linux-custom-titlebar`） | ⏳ 待云端构建（合并 `v0.3.0-rc.3` 后） |
+| **自动更新源** | ⏳ 待云端构建后刷新 `linux-latest` |
 
 > 本表在每次云端构建发布后由 GitHub Actions 自动刷新，无需手工维护。查看 [Actions 面板](https://github.com/yaoyingkeji/deepseek-harness/actions/workflows/384236203)。
 
 ### `linux-custom-titlebar` — Linux桌面版
 
-基于上游 `v0.2.3-alpha.3`（提交 `841f76d3`）针对 Linux 桌面端优化：
+基于上游 `v0.3.0-rc.3`（提交 `d87fa15ef2`）针对 Linux 桌面端优化（Linux 原生标题栏、菜单、无边框窗口、AppImage 桌面入口与 `dsh` 命令安装、设置存储迁移由上游实现，本分支在此基础上保留托盘、通知、关闭行为、分支更新源与 deb 打包等增强）：
 
 1. **自定义标题栏**：将「应用 / 编辑」菜单内嵌进标题栏，与 Windows 版体验一致，节约屏幕高度
 2. **去除原生菜单栏**：抑制 GTK 菜单栏泄漏的调试项，界面更干净
@@ -38,7 +38,7 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 4. **桌面通知**：10 类场景弹出原生通知（审核请求 · 模型提问 · 后台任务 · 子代理结束 · 凭证需要 · 远程接入 · 新会话 · 插件操作 · 定时提醒 · Goal 状态），每类独立开关，另有「聚焦时不弹出」「非当前会话不弹出」「托盘闪烁」全局开关
 5. **自动更新与更新渠道**：默认指向 `linux-latest` Release（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。渠道设置默认隐藏，在「设置 → 通用」中连点「当前版本」5 次确认后解锁；解锁后可选正式版／开发版／耀影源。仅 Linux 构建的 nightly/stable 渠道在无新版本时回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载；macOS/Windows 保持上游检查语义
 6. **deb 安装包**：除 AppImage 外，同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统
-7. **原生 Office 引擎**：内置官方 [`@deepseek-ai/libreoffice-kit@0.2.4`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.4?activeTab=readme) 原生引擎（Linux 使用 `linux-x64-glibc` 包），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换（DOCX → PDF 等），无需额外安装 LibreOffice；引擎随官方 npm 依赖安装，缺失原生引擎时直接报错，不再回退 WASM
+7. **原生 Office 引擎**：内置官方 [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) 原生引擎（Linux 使用 `linux-x64-glibc` 包），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换（DOCX → PDF 等），无需额外安装 LibreOffice；引擎随官方 npm 依赖安装，缺失原生引擎时直接报错，不再回退 WASM
 
 #### 下载安装
 
@@ -46,8 +46,8 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 ```bash
 # AppImage
-chmod +x deepseek-harness-*-linux-x64.AppImage
-./deepseek-harness-*-linux-x64.AppImage
+chmod +x deepseek-harness-*-linux-x86_64.AppImage
+./deepseek-harness-*-linux-x86_64.AppImage
 
 # deb
 sudo dpkg -i deepseek-harness_*_amd64.deb

@@ -77,7 +77,10 @@ export const DESKTOP_NOTIFICATION_DEFAULTS: DesktopNotificationSettings = {
   approval: true, question: true, job: true, subagent: false, credential: false, remote: false, session: false,
   plugin: true, schedule: true, goal: true,
   focused: false, nonCurrentSession: true, trayFlash: true,
-  sticky: { approval: false, question: false, job: false, subagent: false, credential: true, remote: true, session: false, plugin: false, schedule: false, goal: false },
+  sticky: {
+    approval: false, question: false, job: false, subagent: false, credential: true,
+    remote: true, session: false, plugin: false, schedule: false, goal: false,
+  },
 }
 
 /** Optional carrier API for the desktop notification category switches. */

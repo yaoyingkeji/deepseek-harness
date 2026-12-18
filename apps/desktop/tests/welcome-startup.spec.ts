@@ -29,6 +29,10 @@ const state = vi.hoisted(() => ({
   moveTopWorkspace: vi.fn(),
   openDevTools: vi.fn(),
   closeWelcome: vi.fn(),
+  welcomeClose: vi.fn(),
+  workspaceClose: vi.fn(),
+  welcomeContents: { mainFrame: {}, send: vi.fn() },
+  minimizeWelcome: vi.fn(),
   welcomeLocale: undefined as DesktopLocale | undefined,
   preference: 'zh',
   themePreference: 'system',
@@ -38,6 +42,7 @@ const state = vi.hoisted(() => ({
   contents: undefined as { mainFrame: { url: string } } | undefined,
   windowOptions: undefined as BrowserWindowConstructorOptions | undefined,
   menu: vi.fn(),
+  applicationMenu: vi.fn(),
   operations: undefined as WelcomeOperations | undefined,
   nativeTheme: { themeSource: 'system', shouldUseDarkColors: false, on: vi.fn(), removeListener: vi.fn() },
 }))
@@ -54,6 +59,7 @@ vi.mock('electron', () => ({
     name: 'Harness',
     requestSingleInstanceLock: () => true,
     setAsDefaultProtocolClient: vi.fn(),
+    commandLine: { getSwitchValue: () => '' },
     whenReady: () => Promise.resolve(),
     getLocale: () => 'en',
     getVersion: () => '1.0.0',
@@ -74,7 +80,10 @@ vi.mock('electron', () => ({
       on: vi.fn(), once: vi.fn(), send: vi.fn(), openDevTools: state.openDevTools }
     static getAllWindows() { return [] }
     once(name: string, callback: () => void) { if (name === 'ready-to-show') this.ready = callback; return this }
-    on() { return this }
+    on(name: string, callback: () => void) {
+      if (name === 'close') state.workspaceClose.mockImplementation(callback)
+      return this
+    }
     isDestroyed() { return false }
     isMinimized() { return false }
     restore = vi.fn()
@@ -98,8 +107,12 @@ vi.mock('electron', () => ({
     on: (name: string, callback: (...args: unknown[]) => void) => { state.listeners.set(name, callback) },
   },
   dialog: { showErrorBox: vi.fn(), showMessageBox: vi.fn() },
-  Menu: { buildFromTemplate: state.menu, setApplicationMenu: vi.fn() },
-  nativeImage: { createFromPath: (path: string) => ({ path }) },
+  Menu: { buildFromTemplate: state.menu, setApplicationMenu: state.applicationMenu },
+  nativeImage: {
+    createFromPath: (path: string) => ({
+      path, isEmpty: () => false, resize: (size: Electron.Size) => ({ path, ...size, isEmpty: () => false }),
+    }),
+  },
   Notification: class {
     readonly show = vi.fn()
     readonly on = vi.fn(() => this)
@@ -110,6 +123,7 @@ vi.mock('../src/tray.ts', () => ({ DesktopTray: class { relabel() {} dispose() {
 
 vi.mock('../src/paths.ts', () => ({ resolveDesktopPaths: () => ({ profile: '/profile' }) }))
 vi.mock('../src/settings.ts', () => ({ readDesktopSettings: () => ({
+  linuxTrayEnabled: false,
   updates: { allowTestAuthPopupWindow: false },
   window: { closeBehavior: 'hide' as const },
   notifications: {
@@ -164,18 +178,22 @@ vi.mock('../src/update-dialog.ts', () => ({ DesktopUpdateDialog: class {
   constructor(_preload: string, locale: () => DesktopLocale) { state.dialogLocale = locale }
   dispose() {}
 } }))
-vi.mock('../src/update-coordinator.ts', () => ({ DesktopUpdateCoordinator: class {
-  state = { phase: 'idle' }
-  check = vi.fn(async () => this.state)
-  dispose = vi.fn()
-} }))
+vi.mock('../src/update-coordinator.ts', () => ({
+  UPSTREAM_REPO: 'deepseek-ai/deepseek-harness',
+  DesktopUpdateCoordinator: class {
+    state = { phase: 'idle' }
+    check = vi.fn(async () => this.state)
+    dispose = vi.fn()
+  } }))
 vi.mock('../src/welcome-window.ts', () => ({
   openWelcomeWindow: async (locale: DesktopLocale, operations: WelcomeOperations) => {
     state.welcomeLocale = locale
     state.operations = operations
     await state.beforeWelcome()
-    return { once: vi.fn(), close: state.closeWelcome, isDestroyed: () => false,
-      show: vi.fn(), focus: vi.fn(), webContents: { send: vi.fn() } }
+    return { on: (name: string, callback: () => void) => {
+      if (name === 'close') state.welcomeClose.mockImplementation(callback)
+    }, once: vi.fn(), minimize: state.minimizeWelcome, close: state.closeWelcome, isDestroyed: () => false,
+    show: vi.fn(), focus: vi.fn(), webContents: state.welcomeContents }
   },
 }))
 
@@ -187,7 +205,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it.each([false, true])('starts welcome onboarding without carrying update focus into login or skip (Windows update=%s)', async (updated) => {
+it.each([['darwin', false], ['linux', false], ['win32', true]] as const)('starts welcome onboarding without carrying update focus into login or skip (%s, updated=%s)', async (platform, updated) => {
   vi.resetModules()
   vi.clearAllMocks()
   state.preference = 'zh'
@@ -195,10 +213,7 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   state.hasApiKey = false
   state.operations = undefined
   state.accountState.mockResolvedValue({ status: 'signed-out', attempt: null, links: { usageUrl: '', topUpUrl: '' } })
-  // Both branches model the Windows startup paths (the second as a post-update
-  // relaunch); without an explicit platform the runner's real Linux platform
-  // would exercise the branch's native-menu suppression instead.
-  vi.stubGlobal('process', { ...process, platform: 'win32', argv: updated ? ['desktop', '--updated'] : ['desktop'] })
+  vi.stubGlobal('process', { ...process, platform, argv: updated ? ['desktop', '--updated'] : ['desktop'] })
   vi.useFakeTimers()
   vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3')
   vi.stubEnv('DSH_DESKTOP_DEV_PROJECT_DIR', '/development-profile')
@@ -256,7 +271,31 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   state.accountState.mockResolvedValue({ ...account, attempt: { id: attemptId, phase: 'expired' } })
   await expect(state.operations!.copySignInLink(attemptId)).rejects.toThrow('login link is unavailable')
   expect(state.copy).toHaveBeenCalledTimes(2)
+  if (platform === 'linux') {
+    const sender = state.welcomeContents
+    const caption = state.listeners.get(DESKTOP_IPC.linuxCaption)!
+    caption({ sender, senderFrame: {} }, 'dismiss')
+    expect(state.minimizeWelcome).not.toHaveBeenCalled()
+    caption({ sender, senderFrame: sender.mainFrame }, 'dismiss')
+    expect(state.minimizeWelcome).toHaveBeenCalledOnce()
+    expect(state.quit).not.toHaveBeenCalled()
+    const preventDefault = vi.fn()
+    state.welcomeClose({ preventDefault })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(state.quit).toHaveBeenCalledOnce()
+    state.quit.mockClear()
+  }
   await state.operations!.skip()
+  if (platform === 'linux') {
+    const preventDefault = vi.fn()
+    state.welcomeClose({ preventDefault })
+    expect(preventDefault).not.toHaveBeenCalled()
+    expect(state.quit).not.toHaveBeenCalled()
+    state.workspaceClose({ preventDefault })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(state.quit).toHaveBeenCalledOnce()
+    state.quit.mockClear()
+  }
   expect(state.loadWorkspace).not.toHaveBeenCalled()
   expect(state.showWorkspace).toHaveBeenCalledOnce()
   expect(state.moveTopWorkspace).not.toHaveBeenCalled()
@@ -284,7 +323,8 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   expect(state.menu).toHaveBeenCalledTimes(initialMenus)
   changed(event, 'en')
   expect(state.dialogLocale!().id).toBe('en')
-  expect(state.menu).toHaveBeenCalledTimes(initialMenus + 1)
+  expect(state.menu).toHaveBeenCalledTimes(platform === 'linux' ? initialMenus : initialMenus + 1)
+  if (platform === 'linux') expect(state.applicationMenu).toHaveBeenLastCalledWith(null)
   expect(await bootstrap(event)).toEqual({ languages: ['en-US'], preference: 'en' })
   const welcomeCount = state.beforeWelcome.mock.calls.length
   state.hasApiKey = true

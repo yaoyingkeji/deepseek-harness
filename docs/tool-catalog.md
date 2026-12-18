@@ -34,7 +34,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-str-replace-editor` | `str_replace_editor` | `ctx.tools`, `ctx.fs` | `tool/call`, `fs/observed after view presence/absence, edit absence, or successful mutation`, `tool/result` | - | Standalone view/create/unique literal replace/line insert tool over the filesystem seam; it composes with any shell or terminal API. |
 | `@deepseek-ai/dsh-tool-fs` | `apply_patch`, `edit`, `read`, `read_image`, `write` | `ctx.workingDirectory`, `ctx.tools`, `ctx.fs`, `ctx.systemPrompt`, `ctx.attachments (image-tool registration)`, `ctx.llm + an image-capable route (image-tool execution)` | `tool/call`, `fs/write-intent, fs/edit-intent, or fs/delete-intent for mutations`, `fs/observed after read presence/absence or successful file operation`, `durable attachment (read_image)`, `tool/result` | - | The read-before-write/edit policy is added by `@deepseek-ai/dsh-fs-observation-policy` (an `fs/*` event-gate plugin, no schema change); the shipped compositions leave its row disabled, so mutations are unconditional unless a deployment enables it. The image tool is not registered without `ctx.attachments`; its schema is route-independent, and execution refuses unless the exact routed model declares image input. `apply_patch` registers when `applyPatch` resolves to true; unset, it follows `edit`, so every shipped composition that keeps `edit` offers it, including the Web `standard`, `ptc`, and `cordis` presets. |
 | `@deepseek-ai/dsh-tool-fs-search` | `glob`, `grep` | `ctx.workingDirectory`, `ctx.tools`, `ctx.subprocess`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | glob and grep are unconditional discovery tools that spawn the packaged ripgrep binary (`@vscode/ripgrep`) through ctx.subprocess as ordinary foreground calls (never background jobs) — no host `rg` install and no shell layer. The catalog uses `sampleOverCapGlobResults: true`; deployments must choose that behavior explicitly. Capped results save the complete formatted list through the optional ctx.spillStore backend; returned locators are follow-up-readable/searchable when the backend exposes local paths in co-located deployments. |
-| `@deepseek-ai/dsh-tool-environment` | `change_host` | `ctx.tools`, `ctx.environments`, `ctx.sessionProjections`, `ctx.systemPrompt`, `ctx.workingDirectory`, `a calling Agent` | `tool/call`, `workspace-root/change`, `tool/result` | - | Opt-in, and `change_host` exists only with `allowHostSwitch: true`; the catalog sets it. The plugin selects the environment registry of its scope, which offers whichever root the scope selects. The description lists the local host and every registered environment; the catalog has none registered. Without the flag, only a Host plugin selects a host through `ctx.toolEnvironments`. The `parameter` and `prefix` styles register no `change_host` and instead add a host parameter or prefixed copies to the tools that support environments. |
+| `@deepseek-ai/dsh-tool-exec-host` | `change_host`, `list_host` | `ctx.tools`, `ctx.execHosts`, `ctx.sessionProjections`, `ctx.systemPrompt`, `ctx.workingDirectory`, `a calling Agent (change_host)` | `tool/call`, `workspace-root/change`, `tool/result` | - | In the switch style, `allowHostSwitch: true` registers `list_host` and `change_host`; the catalog opts in. With the flag off, the switch-style mount registers neither tool, but Host plugins can still select a host through `ctx.toolExecHosts`. The `parameter` and `prefix` styles register neither tool and add a host parameter or prefixed copies to the tools that support execution hosts. |
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`, `terminal_list`, `terminal_open`, `terminal_read`, `terminal_send`, `terminal_signal` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `ctx.systemPrompt`, `ctx.jobs at call time for run_in_background` | `tool/call`, `tool/result` | - | The six terminal tools are opt-in and complement one-shot shell/filesystem tools. `terminal_send(run_in_background: true)` registers with `ctx.jobs`; TUI, named key sequences, BEL, resize, auto-start, and cross-agent sharing are absent from the schema. |
 | `@deepseek-ai/dsh-terminal-panel` | `user_terminal_list`, `user_terminal_read` | `ctx.tools`, `ctx.systemPrompt`, `ctx.terminals`, `ctx.terminalController`, `ctx.sandboxPolicy`, `a calling Agent` | `tool/call`, `tool/result` | - | The package also serves the six `terminal_*` tools from Web sidebar terminals. `user_terminal_list` and `user_terminal_read` only read terminals the user controls; `readUserTerminals: false` removes both. |
 | `@deepseek-ai/dsh-tool-goal` | `create_goal`, `get_goal`, `update_goal` | `ctx.tools`, `ctx.agents`, `ctx.goals`, `ctx.systemPrompt`, `ctx.sessionProjections`, `a calling Agent in an authorized open turn` | `tool/call`, `goal/change for mutations`, `tool/result` | - | create, edit, pause, and resume require direct-human root authority; complete and blocked also accept the exact current goal round. The default blocked lower bound is three admitted rounds. |
@@ -69,7 +69,7 @@ Read a bounded page of one IM chat you may read. Page older messages with before
   "properties": {
     "chat": {
       "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
+      "description": "Chat key (bot|chatId) or bare chat id; omit to use your default chat."
     },
     "before": {
       "type": "integer",
@@ -99,7 +99,7 @@ List the people a chat you may read has as members, each with the markdown that 
   "properties": {
     "chat": {
       "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
+      "description": "Chat key (bot|chatId) or bare chat id; omit to use your default chat."
     },
     "query": {
       "type": "string",
@@ -125,7 +125,7 @@ Read one message of an IM chat you may read: its sender, time, text, quote and m
     },
     "chat": {
       "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
+      "description": "Chat key (bot|chatId) or bare chat id; omit to use your default chat."
     }
   },
   "required": [
@@ -146,7 +146,7 @@ Save the file of one media label such as [文件 #12.2 report.pdf] into your wor
   "properties": {
     "chat": {
       "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
+      "description": "Chat key (bot|chatId) or bare chat id; omit to use your default chat."
     },
     "id": {
       "type": "string",
@@ -171,7 +171,7 @@ Read the image of one media label such as [图片 #12.1] and see it.
   "properties": {
     "chat": {
       "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
+      "description": "Chat key (bot|chatId) or bare chat id; omit to use your default chat."
     },
     "id": {
       "type": "string",
@@ -188,7 +188,7 @@ Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/sr
 
 ### `im_reply`
 
-Publish one markdown reply to a message of an IM chat you may write; a reply to a message inside a thread or topic stays there.
+Publish one markdown reply quoting a message of an IM chat you may write.
 
 ```json
 {
@@ -196,7 +196,7 @@ Publish one markdown reply to a message of an IM chat you may write; a reply to 
   "properties": {
     "chat": {
       "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
+      "description": "Chat key (bot|chatId) or bare chat id; omit to use your default chat."
     },
     "message": {
       "type": "string",
@@ -205,10 +205,6 @@ Publish one markdown reply to a message of an IM chat you may write; a reply to 
     "text": {
       "type": "string",
       "description": "Complete markdown reply."
-    },
-    "thread": {
-      "type": "boolean",
-      "description": "Also answer inside that message thread."
     }
   },
   "required": [
@@ -230,15 +226,11 @@ Publish one markdown message into an IM chat you may write. Returns the delivery
   "properties": {
     "chat": {
       "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
+      "description": "Chat key (bot|chatId) or bare chat id; omit to use your default chat."
     },
     "text": {
       "type": "string",
       "description": "Complete markdown to publish as one message."
-    },
-    "thread": {
-      "type": "string",
-      "description": "Thread id to publish into; omit to answer in the thread this session answered last, or the chat itself when none."
     }
   },
   "required": [
@@ -259,7 +251,7 @@ Publish one local file into an IM chat you may write as an image, video, audio o
   "properties": {
     "chat": {
       "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
+      "description": "Chat key (bot|chatId) or bare chat id; omit to use your default chat."
     },
     "path": {
       "type": "string",
@@ -267,7 +259,7 @@ Publish one local file into an IM chat you may write as an image, video, audio o
     },
     "quote": {
       "type": "string",
-      "description": "Message to answer, by key or seq; omit to publish in the thread this session answered last, or the chat itself when none."
+      "description": "Message to answer, by key or seq; omit to publish without quoting."
     }
   },
   "required": [
@@ -1573,13 +1565,13 @@ Source: [`packages/fs/tool-fs-search/src/index.ts`](../packages/fs/tool-fs-searc
 
 glob and grep are unconditional discovery tools that spawn the packaged ripgrep binary (`@vscode/ripgrep`) through ctx.subprocess as ordinary foreground calls (never background jobs) — no host `rg` install and no shell layer. The catalog uses `sampleOverCapGlobResults: true`; deployments must choose that behavior explicitly. Capped results save the complete formatted list through the optional ctx.spillStore backend; returned locators are follow-up-readable/searchable when the backend exposes local paths in co-located deployments.
 
-<a id="deepseek-aidsh-tool-environment"></a>
+<a id="deepseek-aidsh-tool-exec-host"></a>
 
-## `@deepseek-ai/dsh-tool-environment`
+## `@deepseek-ai/dsh-tool-exec-host`
 
 ### `change_host`
 
-Select the host that your following tool calls run on; tool names and parameters stay the same. Tools that do not support the selected host fail; select the local host to use them again. Called from a run_code program, the selection applies from the next run_code call, and the program keeps running on its current host. Available hosts: "local" (Local machine).
+Select the host that your following tool calls run on; tool names and parameters stay the same. Tools that do not support the selected host fail; select the local host to use them again. Called from a run_code program, the selection applies from the next run_code call, and the program keeps running on its current host.
 
 ```json
 {
@@ -1587,7 +1579,7 @@ Select the host that your following tool calls run on; tool names and parameters
   "properties": {
     "host": {
       "type": "string",
-      "description": "Host to run the following tool calls on."
+      "description": "Host to run the following tool calls on. Use list_host to find host names."
     },
     "cwd": {
       "type": "string",
@@ -1600,9 +1592,22 @@ Select the host that your following tool calls run on; tool names and parameters
 }
 ```
 
-Source: [`packages/experimental/tool-environment/src/change-host.ts`](../packages/experimental/tool-environment/src/change-host.ts)
+Source: [`packages/experimental/tool-exec-host/src/change-host.ts`](../packages/experimental/tool-exec-host/src/change-host.ts)
 
-Opt-in, and `change_host` exists only with `allowHostSwitch: true`; the catalog sets it. The plugin selects the environment registry of its scope, which offers whichever root the scope selects. The description lists the local host and every registered environment; the catalog has none registered. Without the flag, only a Host plugin selects a host through `ctx.toolEnvironments`. The `parameter` and `prefix` styles register no `change_host` and instead add a host parameter or prefixed copies to the tools that support environments.
+### `list_host`
+
+List the configured hosts and their display names.
+
+```json
+{
+  "type": "object",
+  "properties": {}
+}
+```
+
+Source: [`packages/experimental/tool-exec-host/src/list-host.ts`](../packages/experimental/tool-exec-host/src/list-host.ts)
+
+In the switch style, `allowHostSwitch: true` registers `list_host` and `change_host`; the catalog opts in. With the flag off, the switch-style mount registers neither tool, but Host plugins can still select a host through `ctx.toolExecHosts`. The `parameter` and `prefix` styles register neither tool and add a host parameter or prefixed copies to the tools that support execution hosts.
 
 <a id="deepseek-aidsh-tool-terminal"></a>
 
@@ -1775,7 +1780,7 @@ The six terminal tools are opt-in and complement one-shot shell/filesystem tools
 
 ### `user_terminal_list`
 
-List the terminals the user controls in the side panel beside this conversation, including terminals the user took over from you: id, title, start directory, and whether a command is running (yes | no | unknown). Runs nothing. You cannot type into these terminals; open your own with terminal_open.
+List the terminals the user controls in the side panel beside this conversation, including terminals the user took over from you: id, title, start directory, and whether a command is running (yes | no | unknown). A terminal the user hands back to you leaves this list. Runs nothing. You cannot type into these terminals; open your own with terminal_open.
 
 ```json
 {

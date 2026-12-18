@@ -7,8 +7,9 @@ import { dirname } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { DESKTOP_SETTINGS_VERSION, DesktopSettingsFile } from './settings-file.ts'
 
-/** Resolved shell preferences; absent fields use the defaults without rewriting existing files. */
+/** Resolved shell preferences; absent or invalid fields use the defaults without rewriting existing files. */
 export interface DesktopSettings {
+  readonly linuxTrayEnabled: boolean
   readonly updates: {
     readonly allowTestAuthPopupWindow: boolean
   }
@@ -80,6 +81,7 @@ export const DESKTOP_NOTIFICATION_DEFAULTS: DesktopNotificationSettings = {
 /** All branch-derived defaults that do not live in upstream's shared document. */
 function defaultSettings(): DesktopSettings {
   return {
+    linuxTrayEnabled: true,
     updates: { allowTestAuthPopupWindow: false },
     window: { closeBehavior: 'hide' },
     notifications: { ...DESKTOP_NOTIFICATION_DEFAULTS, sticky: { ...DESKTOP_NOTIFICATION_DEFAULTS.sticky } },
@@ -92,91 +94,89 @@ function record(value: unknown): value is Record<string, unknown> {
 
 const CATEGORIES = ['approval', 'question', 'job', 'subagent', 'credential', 'remote', 'session', 'plugin', 'schedule', 'goal'] as const
 
-/** Resolve branch window/notification preferences from the shared document. */
-function resolveBranchPreferences(document: Record<string, unknown>, allow: boolean): DesktopSettings {
-  const settings = defaultSettings()
-  let closeBehavior: DesktopCloseBehavior = 'hide'
-  const window = document.window
-  if (window !== undefined) {
-    if (!record(window)) throw new Error('window must be an object')
-    const value = window.closeBehavior
-    if (value !== undefined && value !== 'hide' && value !== 'quit') {
-      throw new Error('window.closeBehavior must be "hide" or "quit"')
-    }
-    if (value === 'hide' || value === 'quit') closeBehavior = value
-  }
-  const notifications = document.notifications
-  if (notifications !== undefined) {
-    if (!record(notifications)) throw new Error('notifications must be an object')
-    for (const category of CATEGORIES) {
-      const enabled = notifications[category]
-      if (enabled !== undefined && typeof enabled !== 'boolean') {
-        throw new Error(`notifications.${category} must be true or false`)
-      }
-      if (typeof enabled === 'boolean') settings.notifications[category] = enabled
-    }
-    for (const key of ['focused', 'nonCurrentSession', 'trayFlash'] as const) {
-      const value = notifications[key]
-      if (value !== undefined && typeof value !== 'boolean') {
-        throw new Error(`notifications.${key} must be true or false`)
-      }
-      if (typeof value === 'boolean') settings.notifications[key] = value
-    }
-    const sticky = notifications.sticky
-    if (sticky !== undefined) {
-      if (!record(sticky)) throw new Error('notifications.sticky must be an object')
-      for (const category of CATEGORIES) {
-        const value = sticky[category]
-        if (value !== undefined && typeof value !== 'boolean') {
-          throw new Error(`notifications.sticky.${category} must be true or false`)
-        }
-        if (typeof value === 'boolean') settings.notifications.sticky[category] = value
-      }
-    }
-  }
-  return {
-    updates: { allowTestAuthPopupWindow: allow },
-    window: { closeBehavior },
-    notifications: settings.notifications,
+/** Report one unusable field without discarding the rest of the document. */
+function logInvalidField(path: string, name: string): void {
+  try {
+    console.warn(`desktop settings: ${path}: ${name} is invalid; using its default`)
+  } catch (_logError) {
+    // An unavailable diagnostic stream must not block startup or discard other preferences.
   }
 }
 
+function booleanChoice(value: unknown, fallback: boolean, name: string, path: string): boolean {
+  if (value === undefined) return fallback
+  if (typeof value !== 'boolean') { logInvalidField(path, name); return fallback }
+  return value
+}
+
+/** Resolve branch window/notification preferences from the document's unknown root fields. */
+function resolveBranchPreferences(document: Record<string, unknown>, path: string): Pick<DesktopSettings, 'window' | 'notifications'> {
+  let closeBehavior: DesktopCloseBehavior = 'hide'
+  const window = document.window
+  if (window !== undefined) {
+    const value = record(window) ? window.closeBehavior : undefined
+    if (value === 'hide' || value === 'quit') closeBehavior = value
+    else if (value !== undefined) logInvalidField(path, 'window.closeBehavior')
+  }
+  const notifications = defaultSettings().notifications
+  const source = document.notifications
+  if (source !== undefined && record(source)) {
+    for (const category of CATEGORIES) {
+      notifications[category] = booleanChoice(source[category], notifications[category], `notifications.${category}`, path)
+    }
+    for (const key of ['focused', 'nonCurrentSession', 'trayFlash'] as const) {
+      notifications[key] = booleanChoice(source[key], notifications[key], `notifications.${key}`, path)
+    }
+    const sticky = source.sticky
+    if (sticky !== undefined && record(sticky)) {
+      for (const category of CATEGORIES) {
+        notifications.sticky[category] = booleanChoice(sticky[category], notifications.sticky[category], `notifications.sticky.${category}`, path)
+      }
+    } else if (sticky !== undefined) logInvalidField(path, 'notifications.sticky')
+  } else if (source !== undefined) logInvalidField(path, 'notifications')
+  return { window: { closeBehavior }, notifications }
+}
+
 /**
- * Initialize the upstream-owned settings document, then resolve branch
- * window/notification preferences without replacing upstream channel fields.
+ * Initialize the shared document explicitly at startup, then resolve shell preferences independently.
  * @param userData - Electron userData, independent of DSH_HOME.
- * @returns Shared shell settings; invalid documents fall back to defaults.
+ * @returns Resolved shell settings. Invalid fields use their defaults; the file is never repaired from here.
  */
 export async function readDesktopSettings(userData: string): Promise<DesktopSettings> {
   const file = new DesktopSettingsFile(userData)
   const defaults = defaultSettings()
   const result = await file.initialize()
-  if (result.kind === 'error') {
+  if (result.kind !== 'ready') {
     try {
-      console.warn(`desktop settings: ${file.path}: using defaults because settings could not be loaded`, result.error)
+      console.warn(`desktop settings: ${file.path}: using defaults because settings could not be loaded`,
+        result.kind === 'error' ? result.error : new Error('settings file is missing'))
     } catch (_logError) {
       // Diagnostic output is best effort; optional settings must not block startup.
     }
     return defaults
   }
-  const document = result.kind === 'ready' ? result.document as Record<string, unknown> : {}
-  const preference = result.kind === 'ready' ? result.fields.allowTestAuthPopupWindow : undefined
-  const allow = preference?.kind === 'valid' ? preference.value : false
-  try {
-    return resolveBranchPreferences(document, allow)
-  } catch (error) {
+  const tray = result.fields.linuxTrayEnabled
+  if (tray.kind === 'invalid') logInvalidField(file.path, 'linuxTrayEnabled')
+  const preference = result.fields.allowTestAuthPopupWindow
+  if (preference.kind === 'invalid') {
     try {
-      console.warn(`desktop settings: ${file.path}: using defaults because settings could not be loaded`, error)
+      console.warn(`desktop settings: ${file.path}: using defaults because settings could not be loaded`, preference.error)
     } catch (_logError) {
-      // Diagnostic output is best effort; optional settings must not block startup.
+      // Optional popup settings remain disabled even when diagnostic output is unavailable.
     }
     return defaults
+  }
+  const document = result.document as Record<string, unknown>
+  return {
+    linuxTrayEnabled: tray.kind === 'valid' ? tray.value : defaults.linuxTrayEnabled,
+    updates: { allowTestAuthPopupWindow: preference.kind === 'valid' ? preference.value : defaults.updates.allowTestAuthPopupWindow },
+    ...resolveBranchPreferences(document, file.path),
   }
 }
 
 /**
- * Persist branch window/notification preferences through the upstream file
- * lock, preserving version, channel, unlock state and unknown fields.
+ * Persist branch window/notification preferences through the shared file lock,
+ * preserving version, channel, unlock state and unknown fields.
  * @param userData - Electron userData, independent of DSH_HOME.
  * @param settings - Complete validated settings document to write.
  */
