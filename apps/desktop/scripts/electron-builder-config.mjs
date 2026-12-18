@@ -51,15 +51,15 @@ export const DESKTOP_LINUX_RELEASE_NOTES_ENV = 'DSH_DESKTOP_LINUX_RELEASE_NOTES'
 /** Default release notes embedded in the Linux update feed metadata. */
 export const LINUX_UPDATE_RELEASE_NOTES = `linux-custom-titlebar 分支更新
 
-已合并上游 v0.3.0-rc.3：Linux 桌面原生能力（自定义标题栏、「应用/编辑」菜单、无边框窗口、系统托盘、AppImage 桌面入口与 dsh 命令安装、设置存储迁移）由上游实现并跟随上游演进；Deepin v25 回归验证待重新构建，其它系统需自行测试。本分支打包默认关闭上游强制更新策略（DSH_DESKTOP_MANDATORY_UPDATE_POLICY=0），不修改上游运行时策略。
+上游基线（已合并 v0.3.0-rc.3，随上游演进）：Linux 无边框窗口与自定义标题栏（页面标题栏内嵌「应用/编辑」菜单及最小化、最大化/还原、关闭按钮；Linux 使用 Menu.setApplicationMenu(null) 移除 Electron 原生应用菜单）、基础系统托盘（linuxTrayEnabled）、AppImage 桌面入口与 dsh 命令安装、设置存储迁移、官方 @deepseek-ai/libreoffice-kit@0.2.5 原生 Office 引擎（缺失原生引擎直接报错，不回退 WASM）。
+已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。本分支打包默认关闭上游强制更新策略（DSH_DESKTOP_MANDATORY_UPDATE_POLICY=0），不修改上游运行时策略。
 
-本分支特性：
-- 系统托盘增强：明暗主题图标随系统切换，收到通知时图标闪烁（可开关）
-- 关闭行为可配置：点击 X 后「隐藏到托盘（默认）/ 退出应用」
-- 桌面通知（10 类）：审核请求、模型提问、后台任务、子代理结束、凭证需要、远程接入、新会话、插件操作、定时提醒、Goal 状态；每类独立开关，含「聚焦时不弹出」「非当前会话不弹出」「托盘闪烁」全局开关
-- 更新渠道：默认耀影科技更新源（branch，只检查本源，不回退上游）；nightly/stable 仅 Linux 在无新版本时回退检查上游
-- deb 安装包：AppImage 之外同步构建 .deb，支持 dpkg 系统安装
-- Office：官方 @deepseek-ai/libreoffice-kit@0.2.5（linux-x64-glibc），缺失原生引擎时报错，不回退 WASM`
+本分支增量：
+- 托盘增强：图标随系统明暗主题切换，收到通知时按「托盘通知闪烁」设置闪烁
+- 关闭行为：通用设置「关闭窗口时」可选「隐藏到托盘（默认）」或「退出应用」；Linux 标题栏 X 遵循此设置，Alt+F4 / 窗口管理器关闭与托盘退出仍直接退出应用；linuxTrayEnabled=false 时关闭改为最小化
+- 桌面通知（10 类）：需要审核权限、模型向您提问、任务完成 / 失败、子代理结束、凭证需要、远程接入请求、新会话、插件操作、定时提醒到期、Goal 状态变更；每类独立开关，默认关闭子代理结束、凭证需要、远程接入请求、新会话；每类另有「手动关闭」子开关（默认仅凭证需要、远程接入请求开启），开启后通知不自动消失；全局开关「聚焦时也显示通知」（默认关闭）、「非当前会话通知」（默认开启）、「托盘通知闪烁」（默认开启）
+- 更新渠道：正式版（stable）、开发版（develop）、每日构建（nightly）、耀影科技更新源（branch，Linux 默认）；「每日构建」默认隐藏，连续点击「当前版本」5 次并确认解锁后显示。branch 只检查本源、不回退上游；Linux 的 stable/nightly 在本源无新版时回退检查上游 GitHub Releases（先 stable 后 prerelease），上游有新版时提示前往 GitHub 下载；develop 只检查打包 feed；macOS/Windows 保持上游检查语义
+- deb 与 Linux 打包：AppImage 之外同步构建 .deb（dpkg -i 安装），并解包 libreoffice-kit-linux-*-glibc 原生 Office 引擎、附带 Linux 图标资源与 set-net-wm-icon 助手`
 
 /**
  * Resolve the Linux auto-update feed: the fork's stable GitHub release

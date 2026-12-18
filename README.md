@@ -10,7 +10,7 @@ Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://de
 
 ## 仓库说明 / Repository Overview
 
-> 本仓库是 DeepSeek Harness 的 Deepin v25 桌面端优化修改版，已合并上游 `v0.3.0-rc.3`（提交 `d87fa15ef2`）的功能与历史；Deepin v25 回归验证待重新构建后进行，其他 Linux 系统需自行测试。
+> 本仓库是 DeepSeek Harness 的 Deepin v25 桌面端优化修改版，已合并上游 `v0.3.0-rc.3`的功能与历史；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
 
 | 分支 | 用途 | 构建产物 |
 |------|------|----------|
@@ -30,15 +30,22 @@ Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://de
 
 ### `linux-custom-titlebar` — Linux桌面版
 
-基于上游 `v0.3.0-rc.3`（提交 `d87fa15ef2`）针对 Linux 桌面端优化（Linux 原生标题栏、菜单、无边框窗口、AppImage 桌面入口与 `dsh` 命令安装、设置存储迁移由上游实现，本分支在此基础上保留托盘、通知、关闭行为、分支更新源与 deb 打包等增强）：
+基于上游 `v0.3.0-rc.3`跟随上游 Linux 桌面能力，并在打包与运行时增加本分支的增强项。
 
-1. **自定义标题栏**：将 "应用 / 编辑" 菜单内嵌进标题栏，与 Windows 版体验一致，节约屏幕高度
-2. **去除原生菜单栏**：抑制 GTK 菜单栏泄漏的调试项，界面更干净
-3. **系统托盘 + 关闭行为可配置**：关闭后驻留托盘；收到通知时图标闪烁（可开关）；通用设置可选「隐藏到托盘」或「退出应用」
-4. **桌面通知**：10 类场景弹出原生通知（审核请求 · 模型提问 · 后台任务 · 子代理结束 · 凭证需要 · 远程接入 · 新会话 · 插件操作 · 定时提醒 · Goal 状态），每类独立开关，另有「聚焦时不弹出」「非当前会话不弹出」「托盘闪烁」全局开关
-5. **自动更新与更新渠道**：默认指向 `linux-latest` Release（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。渠道设置默认隐藏，在「设置 → 通用」中连点「当前版本」5 次确认后解锁；解锁后可选正式版／开发版／耀影源。仅 Linux 构建的 nightly/stable 渠道在无新版本时回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载；macOS/Windows 保持上游检查语义
-6. **deb 安装包**：除 AppImage 外，同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统
-7. **原生 Office 引擎**：内置官方 [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) 原生引擎（Linux 使用 `linux-x64-glibc` 包），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换（DOCX → PDF 等），无需额外安装 LibreOffice；引擎随官方 npm 依赖安装，缺失原生引擎时直接报错，不再回退 WASM
+**上游基线（`v0.3.0-rc.3` 已包含，随上游演进）：**
+
+- **Linux 无边框窗口与自定义标题栏**：页面标题栏内嵌「应用 / 编辑」菜单及最小化、最大化/还原、关闭按钮；Linux 下通过 `Menu.setApplicationMenu(null)` 移除 Electron 原生应用菜单，避免与页面标题栏重复
+- **基础系统托盘**：`linuxTrayEnabled` 控制托盘是否存在，托盘菜单提供打开与退出
+- **AppImage 桌面入口与 `dsh` 命令安装**，以及设置存储迁移
+- **原生 Office 引擎**：官方 [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) 支持 DOCX / XLSX / PPTX 等文档的高保真转换，无需额外安装 LibreOffice；缺失原生引擎时直接报错，不回退 WASM
+
+**本分支增量：**
+
+1. **托盘增强**：托盘图标随系统明暗主题切换；收到通知时按「托盘通知闪烁」设置闪烁
+2. **关闭行为可配置**：通用设置「关闭窗口时」可选「隐藏到托盘（默认）」或「退出应用」；Linux 标题栏 X 遵循此设置，Alt+F4 / 窗口管理器关闭与托盘退出仍直接退出应用；`linuxTrayEnabled=false` 时关闭改为最小化
+3. **桌面通知**：10 类场景（需要审核权限 · 模型向您提问 · 任务完成 / 失败 · 子代理结束 · 凭证需要 · 远程接入请求 · 新会话 · 插件操作 · 定时提醒到期 · Goal 状态变更）每类独立开关，默认关闭子代理结束、凭证需要、远程接入请求、新会话；每类另有「手动关闭」子开关（默认仅凭证需要、远程接入请求开启），开启后通知不自动消失。全局开关：「聚焦时也显示通知」（默认关闭）、「非当前会话通知」（默认开启）、「托盘通知闪烁」（默认开启）
+4. **自动更新与更新渠道**：默认指向 `linux-latest` Release（耀影科技更新源，`branch`），AppImage 支持自动下载安装。四个渠道：正式版（`stable`）、开发版（`develop`）、每日构建（`nightly`）、耀影科技更新源（`branch`，Linux 打包默认）；「每日构建」默认隐藏，在「设置 → 通用」连续点击「当前版本」5 次并确认解锁后显示。`branch` 只检查本源更新，不回退上游；Linux 的 `stable`/`nightly` 在本源无新版时回退检查上游 GitHub Releases（先 stable 后 prerelease），上游有新版时提示前往 GitHub 下载；`develop` 只检查打包 feed；macOS/Windows 保持上游检查语义
+5. **deb 安装包与 Linux 打包**：在 AppImage 之外同步构建 `.deb`（支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统），并解包 `libreoffice-kit-linux-*-glibc` 原生 Office 引擎、附带 Linux 图标资源和 `set-net-wm-icon` 窗口/任务栏图标助手
 
 #### 下载安装
 

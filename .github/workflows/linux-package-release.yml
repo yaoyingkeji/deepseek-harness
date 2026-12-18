@@ -148,33 +148,37 @@ jobs:
 
           ### 分支说明
 
-          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.3.0-rc.3`（提交 `d87fa15ef2`）的功能与历史；回归验证待重新构建后进行，其他 Linux 系统需自行测试。
+          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.3.0-rc.3`的功能与历史，并跟随上游 Linux 桌面能力；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
 
           > Linux 打包层显式关闭仅支持 macOS/Windows 的上游强制更新策略，不修改上游运行时策略。
 
           > 仓库地址：[yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness)（分支 `linux-custom-titlebar`）
 
-          #### 定制功能
+          #### 上游基线（`v0.3.0-rc.3` 已包含，随上游演进）
 
-          1. **自定义标题栏** —「应用 / 编辑」菜单内嵌进标题栏，与 Windows 版体验一致，节约屏幕高度
-          2. **去除原生菜单栏** — 抑制 GTK 菜单栏泄漏的调试项，界面更干净
-          3. **系统托盘** — 关闭后驻留托盘，托盘图标可快速「显示窗口 / 退出」；收到通知时托盘图标闪烁（可开关）
-          4. **关闭行为可配置** — 通用设置可选「隐藏到托盘（默认）」或「退出应用」
-          5. **桌面通知** — 以下 10 类场景弹出原生通知，每类可独立开关：
-             - 审核请求（工具授权时提醒）
-             - 模型提问（提问或评审计划时提醒）
-             - 后台任务（完成或失败时提醒）
+          - **Linux 无边框窗口与自定义标题栏** — 页面标题栏内嵌「应用 / 编辑」菜单及最小化、最大化/还原、关闭按钮；Linux 下通过 `Menu.setApplicationMenu(null)` 移除 Electron 原生应用菜单，避免与页面标题栏重复
+          - **基础系统托盘** — `linuxTrayEnabled` 控制托盘是否存在，托盘菜单提供打开与退出
+          - **AppImage 桌面入口与 `dsh` 命令安装**，以及设置存储迁移
+          - **原生 Office 引擎** — 官方 [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) 支持 DOCX / XLSX / PPTX 等文档的高保真转换，无需额外安装 LibreOffice；缺失原生引擎时直接报错，不回退 WASM
+
+          #### 分支增量
+
+          1. **托盘增强** — 托盘图标随系统明暗主题切换；收到通知时按「托盘通知闪烁」设置闪烁
+          2. **关闭行为可配置** — 通用设置「关闭窗口时」可选「隐藏到托盘（默认）」或「退出应用」；Linux 标题栏 X 遵循此设置，Alt+F4 / 窗口管理器关闭与托盘退出仍直接退出应用；`linuxTrayEnabled=false` 时关闭改为最小化
+          3. **桌面通知** — 以下 10 类场景可弹出原生通知，每类独立开关，默认关闭子代理结束、凭证需要、远程接入请求、新会话：
+             - 需要审核权限（模型请求工具授权时提醒）
+             - 模型向您提问（提问或评审计划时提醒）
+             - 任务完成 / 失败（后台任务完成或失败时提醒）
              - 子代理结束
              - 凭证需要（需登录时提醒）
-             - 远程接入（外部连接请求时提醒）
+             - 远程接入请求（外部连接请求时提醒）
              - 新会话（含远程接入）
              - 插件操作（安装完成或失败时提醒）
-             - 定时提醒（调度任务到期时提醒）
-             - Goal 状态（完成或阻塞时提醒）
-             另有「聚焦时不弹出」「非当前会话不弹出」「托盘图标闪烁」三个全局开关
-          6. **自动更新与更新渠道** — 应用内「检查更新」默认指向 `linux-latest` 自动更新源（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。渠道设置默认隐藏，连点「当前版本」5 次确认后解锁。仅 Linux 构建的 nightly/stable 渠道在无新版本时回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载；macOS/Windows 保持上游检查语义
-          7. **deb 安装包** — 除 AppImage 外同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统
-          8. **原生 Office 引擎** — 内置官方 [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) 原生引擎（Linux 使用 `linux-x64-glibc`），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换，无需额外安装 LibreOffice；缺失原生引擎时直接报错，不再回退 WASM
+             - 定时提醒到期（调度任务到期时提醒）
+             - Goal 状态变更（完成或阻塞时提醒）
+             每类另有「手动关闭」子开关（默认仅凭证需要、远程接入请求开启），开启后通知不自动消失，需手动关闭。全局开关：「聚焦时也显示通知」（默认关闭）、「非当前会话通知」（默认开启）、「托盘通知闪烁」（默认开启）
+          4. **自动更新与更新渠道** — 应用内「检查更新」默认指向 `linux-latest` 自动更新源（耀影科技更新源，`branch`），AppImage 支持自动下载安装。四个渠道：正式版（`stable`）、开发版（`develop`）、每日构建（`nightly`）、耀影科技更新源（`branch`，Linux 打包默认）；「每日构建」默认隐藏，连续点击「当前版本」5 次并确认解锁后显示。`branch` 只检查本源更新，不回退上游；Linux 的 `stable`/`nightly` 在本源无新版时回退检查上游 GitHub Releases（先 stable 后 prerelease），上游有新版时提示用户前往 GitHub 下载；`develop` 只检查打包 feed；macOS/Windows 保持上游检查语义
+          5. **deb 安装包与 Linux 打包** — 在 AppImage 之外同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统；Linux 打包同时解包 `libreoffice-kit-linux-*-glibc` 原生 Office 引擎，并附带 Linux 图标资源与 `set-net-wm-icon` 窗口/任务栏图标助手
 
           #### 界面截图
 
@@ -239,33 +243,37 @@ jobs:
 
           ### Branch Description
 
-          An **optimized fork** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) for the **Deepin v25 desktop**, including upstream `v0.3.0-rc.3` (`d87fa15ef2`) features and history; regression verification is pending a rebuild. Other Linux distributions require self-testing.
+          An **optimized fork** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) for the **Deepin v25 desktop**, including upstream `v0.3.0-rc.3` features and history and following upstream Linux desktop capabilities; adapted for Deepin v25 while other Linux distributions require self-testing.
 
           > Linux packaging explicitly opts out of the upstream mandatory update policy, which supports only macOS/Windows; upstream runtime policy is unchanged.
 
           > Repository: [yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness) (branch `linux-custom-titlebar`)
 
-          #### Custom Features
+          #### Upstream Baseline (`v0.3.0-rc.3` includes these and evolves upstream)
 
-          1. **Custom title bar** — App and Edit menu embedded in the title bar, matching the Windows experience and saving screen real estate
-          2. **No native menu bar** — Suppresses leftover GTK menu bar leak from debug builds for a cleaner look
-          3. **System tray** — App stays in the tray after closing; tray icon offers quick "Show Window / Quit"; icon flashes on notification (toggleable)
-          4. **Configurable close behavior** — General settings toggle: "Hide to tray" (default) or "Quit application"
-          5. **Desktop notifications** — Native notifications for 10 event categories, each independently toggleable:
-             - Approval requests (tool authorization)
-             - Model questions (questions or plan reviews)
-             - Background jobs (finished or failed)
+          - **Frameless Linux window & custom title bar** — The page title bar embeds the Application / Edit menus plus minimize, maximize/restore, and close controls; on Linux, Electron's native application menu is removed with `Menu.setApplicationMenu(null)` to avoid duplication with the page title bar
+          - **Basic system tray** — `linuxTrayEnabled` controls whether the tray exists; the tray menu provides Open and Quit
+          - **AppImage desktop entry and `dsh` command installation**, plus settings-storage migration
+          - **Native Office engine** — The official [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) supports high-fidelity DOCX / XLSX / PPTX conversion without installing LibreOffice; a missing native engine fails directly with no WASM fallback
+
+          #### Branch Increments
+
+          1. **Tray enhancements** — The tray icon follows the system light/dark theme and flashes on notifications according to the "Tray icon flash" setting
+          2. **Configurable close behavior** — General Settings "On window close" offers "Hide to tray" (default) or "Quit the app"; the Linux title-bar X follows this setting, while Alt+F4 / window-manager close and tray Quit still exit immediately; when `linuxTrayEnabled=false`, closing minimizes instead
+          3. **Desktop notifications** — Native notifications for the 10 categories below, each independently toggleable and off by default for Subagent finished, Credentials needed, Remote access request, and New session:
+             - Approval requests (model requests tool authorization)
+             - Model questions (question or plan review)
+             - Finished / failed jobs (background jobs complete or fail)
              - Subagent finished
              - Credentials needed (sign-in required)
-             - Remote access (external connection requests)
+             - Remote access request (external connection requests)
              - New session (including remote sessions)
-             - Plugin operations (install finished or failed)
+             - Plugin operations (install completed or failed)
              - Schedule reminders (scheduled task due)
-             - Goal status (completed or blocked)
-             Plus three global toggles: "Show while focused", "Non-current session", and "Tray icon flash"
-          6. **Auto-update & update channels** — In-app "Check for Updates" defaults to the `linux-latest` auto-update feed (Yaoying Feed); AppImage auto-downloads and installs. Three update channels available: Stable, Development, and Yaoying Feed (branch, default — checks only this feed, no upstream fallback). The channel selector is hidden until unlocked by clicking the current version 5 times. On Linux builds only, nightly/stable falls back to upstream releases (stable + prerelease dual-channel) when no newer version is found and prompts the user to download from GitHub if upstream has a newer release; macOS/Windows keep upstream check semantics
-          7. **deb package** — In addition to AppImage, a `.deb` package is built for `dpkg -i` installation on Debian / Ubuntu / Deepin and other dpkg-based systems
-          8. **Native Office engine** — Bundles the official [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) native engine (`linux-x64-glibc` on Linux) for high-fidelity conversion of Office documents (DOCX / XLSX / PPTX → PDF, etc.) — no external LibreOffice installation required. A missing native engine is an error; there is no WASM fallback
+             - Goal status changes (completed or blocked)
+             Each category also has a "Manual close" sub-switch (on by default only for Credentials needed and Remote access request); when on, the notification stays until manually closed. Global switches: "Show notifications while focused" (off by default), "Non-current session" (on by default), and "Tray icon flash" (on by default)
+          4. **Auto-update & update channels** — In-app "Check for Updates" defaults to the `linux-latest` auto-update feed (Yaoying Feed, `branch`), with AppImage auto-download and install. Four channels: Stable (`stable`), Development (`develop`), Nightly (`nightly`), and Yaoying Feed (`branch`, Linux packaging default); Nightly is hidden by default and appears after clicking the current version 5 times and confirming the unlock. `branch` checks only its own feed and never falls back upstream; on Linux, `stable`/`nightly` fall back to upstream GitHub Releases (stable first, then prerelease) when this feed has no newer version, prompting the user to download from GitHub when upstream is newer; `develop` checks only the packaged feed; macOS/Windows keep upstream check semantics
+          5. **deb package & Linux packaging** — Builds a `.deb` package in addition to AppImage for `dpkg -i` installation on Debian / Ubuntu / Deepin and other dpkg-based systems; Linux packaging also unpacks the `libreoffice-kit-linux-*-glibc` native Office engine and ships Linux icon resources plus the `set-net-wm-icon` window/taskbar icon helper
 
           #### Screenshots
 
@@ -357,22 +365,37 @@ jobs:
 
           ### 分支说明
 
-          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.3.0-rc.3`（提交 `d87fa15ef2`）的功能与历史；回归验证待重新构建后进行，其他 Linux 系统需自行测试。
+          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.3.0-rc.3`的功能与历史，并跟随上游 Linux 桌面能力；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
 
           > Linux 打包层显式关闭仅支持 macOS/Windows 的上游强制更新策略，不修改上游运行时策略。
 
           > 仓库地址：[yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness)（分支 `linux-custom-titlebar`）
 
-          1. **自定义标题栏** —「应用 / 编辑」菜单内嵌进标题栏，与 Windows 版体验一致，节约屏幕高度
-          2. **去除原生菜单栏** — 抑制 GTK 菜单栏泄漏的调试项，界面更干净
-          3. **系统托盘** — 关闭后驻留托盘，托盘图标可快速「显示窗口 / 退出」；收到通知时图标闪烁（可开关）
-          4. **关闭行为可配置** — 通用设置可选「隐藏到托盘（默认）」或「退出应用」
-          5. **桌面通知** — 以下 10 类场景弹出原生通知，每类可独立开关，另有三项全局开关：
-             · 审核请求 · 模型提问 · 后台任务 · 子代理结束 · 凭证需要
-             · 远程接入 · 新会话 · 插件操作 · 定时提醒 · Goal 状态
-          6. **自动更新与更新渠道** — 应用内「检查更新」默认指向此 `linux-latest` 自动更新源（耀影科技更新源），AppImage 支持自动下载安装；内置三个更新渠道可选——正式版（stable）、开发版（nightly）、耀影科技更新源（branch，默认，只检查本源更新，不回退上游）。渠道设置默认隐藏，连点「当前版本」5 次确认后解锁。仅 Linux 构建的 nightly/stable 渠道在无新版本时回退检查上游（stable + prerelease 双通道），上游有新版时提示用户前往 GitHub 下载；macOS/Windows 保持上游检查语义
-          7. **deb 安装包** — 除 AppImage 外同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统
-          8. **原生 Office 引擎** — 内置官方 [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) 原生引擎（Linux 使用 `linux-x64-glibc`），支持 DOCX / XLSX / PPTX 等 Office 文档的高保真转换，无需额外安装 LibreOffice；缺失原生引擎时直接报错，不再回退 WASM
+          #### 上游基线（`v0.3.0-rc.3` 已包含，随上游演进）
+
+          - **Linux 无边框窗口与自定义标题栏** — 页面标题栏内嵌「应用 / 编辑」菜单及最小化、最大化/还原、关闭按钮；Linux 下通过 `Menu.setApplicationMenu(null)` 移除 Electron 原生应用菜单，避免与页面标题栏重复
+          - **基础系统托盘** — `linuxTrayEnabled` 控制托盘是否存在，托盘菜单提供打开与退出
+          - **AppImage 桌面入口与 `dsh` 命令安装**，以及设置存储迁移
+          - **原生 Office 引擎** — 官方 [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) 支持 DOCX / XLSX / PPTX 等文档的高保真转换，无需额外安装 LibreOffice；缺失原生引擎时直接报错，不回退 WASM
+
+          #### 分支增量
+
+          1. **托盘增强** — 托盘图标随系统明暗主题切换；收到通知时按「托盘通知闪烁」设置闪烁
+          2. **关闭行为可配置** — 通用设置「关闭窗口时」可选「隐藏到托盘（默认）」或「退出应用」；Linux 标题栏 X 遵循此设置，Alt+F4 / 窗口管理器关闭与托盘退出仍直接退出应用；`linuxTrayEnabled=false` 时关闭改为最小化
+          3. **桌面通知** — 以下 10 类场景可弹出原生通知，每类独立开关，默认关闭子代理结束、凭证需要、远程接入请求、新会话：
+             - 需要审核权限（模型请求工具授权时提醒）
+             - 模型向您提问（提问或评审计划时提醒）
+             - 任务完成 / 失败（后台任务完成或失败时提醒）
+             - 子代理结束
+             - 凭证需要（需登录时提醒）
+             - 远程接入请求（外部连接请求时提醒）
+             - 新会话（含远程接入）
+             - 插件操作（安装完成或失败时提醒）
+             - 定时提醒到期（调度任务到期时提醒）
+             - Goal 状态变更（完成或阻塞时提醒）
+             每类另有「手动关闭」子开关（默认仅凭证需要、远程接入请求开启），开启后通知不自动消失，需手动关闭。全局开关：「聚焦时也显示通知」（默认关闭）、「非当前会话通知」（默认开启）、「托盘通知闪烁」（默认开启）
+          4. **自动更新与更新渠道** — 应用内「检查更新」默认指向此 `linux-latest` 自动更新源（耀影科技更新源，`branch`），AppImage 支持自动下载安装。四个渠道：正式版（`stable`）、开发版（`develop`）、每日构建（`nightly`）、耀影科技更新源（`branch`，Linux 打包默认）；「每日构建」默认隐藏，连续点击「当前版本」5 次并确认解锁后显示。`branch` 只检查本源更新，不回退上游；Linux 的 `stable`/`nightly` 在本源无新版时回退检查上游 GitHub Releases（先 stable 后 prerelease），上游有新版时提示用户前往 GitHub 下载；`develop` 只检查打包 feed；macOS/Windows 保持上游检查语义
+          5. **deb 安装包与 Linux 打包** — 在 AppImage 之外同步构建 `.deb` 安装包，支持 `dpkg -i` 安装到 Debian / Ubuntu / Deepin 等 dpkg 系统；Linux 打包同时解包 `libreoffice-kit-linux-*-glibc` 原生 Office 引擎，并附带 Linux 图标资源与 `set-net-wm-icon` 窗口/任务栏图标助手
 
           ### 界面截图
 
@@ -419,21 +442,37 @@ jobs:
 
           ### Branch Description
 
-          An **optimized fork** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) for the **Deepin v25 desktop**, including upstream `v0.3.0-rc.3` (`d87fa15ef2`) features and history; regression verification is pending a rebuild. Other Linux distributions require self-testing.
+          An **optimized fork** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) for the **Deepin v25 desktop**, including upstream `v0.3.0-rc.3` features and history and following upstream Linux desktop capabilities; adapted for Deepin v25 while other Linux distributions require self-testing.
 
           > Linux packaging explicitly opts out of the upstream mandatory update policy, which supports only macOS/Windows; upstream runtime policy is unchanged.
 
           > Repository: [yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness) (branch `linux-custom-titlebar`)
 
-          1. **Custom title bar** — App and Edit menu embedded in the title bar, matching the Windows experience and saving screen real estate
-          2. **No native menu bar** — Suppresses leftover GTK menu bar leak from debug builds for a cleaner look
-          3. **System tray** — App stays in the tray after closing; tray icon offers quick "Show Window / Quit"; icon flashes on notification (toggleable)
-          4. **Configurable close behavior** — General settings toggle: "Hide to tray" (default) or "Quit application"
-          5. **Desktop notifications** — 10 event categories, each independently toggleable, plus three global toggles:
-             · Approval requests · Model questions · Background jobs · Subagent finished · Credentials needed
-             · Remote access · New session · Plugin operations · Schedule reminders · Goal status
-          6. **Auto-update** — In-app "Check for Updates" points to this `linux-latest` auto-update feed; AppImage auto-downloads and installs
-          7. **Native Office engine** — Bundles the official [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) native engine (`linux-x64-glibc` on Linux) for high-fidelity conversion of Office documents (DOCX / XLSX / PPTX → PDF, etc.) — no external LibreOffice installation required. A missing native engine is an error; there is no WASM fallback
+          #### Upstream Baseline (`v0.3.0-rc.3` includes these and evolves upstream)
+
+          - **Frameless Linux window & custom title bar** — The page title bar embeds the Application / Edit menus plus minimize, maximize/restore, and close controls; on Linux, Electron's native application menu is removed with `Menu.setApplicationMenu(null)` to avoid duplication with the page title bar
+          - **Basic system tray** — `linuxTrayEnabled` controls whether the tray exists; the tray menu provides Open and Quit
+          - **AppImage desktop entry and `dsh` command installation**, plus settings-storage migration
+          - **Native Office engine** — The official [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) supports high-fidelity DOCX / XLSX / PPTX conversion without installing LibreOffice; a missing native engine fails directly with no WASM fallback
+
+          #### Branch Increments
+
+          1. **Tray enhancements** — The tray icon follows the system light/dark theme and flashes on notifications according to the "Tray icon flash" setting
+          2. **Configurable close behavior** — General Settings "On window close" offers "Hide to tray" (default) or "Quit the app"; the Linux title-bar X follows this setting, while Alt+F4 / window-manager close and tray Quit still exit immediately; when `linuxTrayEnabled=false`, closing minimizes instead
+          3. **Desktop notifications** — Native notifications for the 10 categories below, each independently toggleable and off by default for Subagent finished, Credentials needed, Remote access request, and New session:
+             - Approval requests (model requests tool authorization)
+             - Model questions (question or plan review)
+             - Finished / failed jobs (background jobs complete or fail)
+             - Subagent finished
+             - Credentials needed (sign-in required)
+             - Remote access request (external connection requests)
+             - New session (including remote sessions)
+             - Plugin operations (install completed or failed)
+             - Schedule reminders (scheduled task due)
+             - Goal status changes (completed or blocked)
+             Each category also has a "Manual close" sub-switch (on by default only for Credentials needed and Remote access request); when on, the notification stays until manually closed. Global switches: "Show notifications while focused" (off by default), "Non-current session" (on by default), and "Tray icon flash" (on by default)
+          4. **Auto-update & update channels** — In-app "Check for Updates" defaults to this `linux-latest` auto-update feed (Yaoying Feed, `branch`), with AppImage auto-download and install. Four channels: Stable (`stable`), Development (`develop`), Nightly (`nightly`), and Yaoying Feed (`branch`, Linux packaging default); Nightly is hidden by default and appears after clicking the current version 5 times and confirming the unlock. `branch` checks only its own feed and never falls back upstream; on Linux, `stable`/`nightly` fall back to upstream GitHub Releases (stable first, then prerelease) when this feed has no newer version, prompting the user to download from GitHub when upstream is newer; `develop` checks only the packaged feed; macOS/Windows keep upstream check semantics
+          5. **deb package & Linux packaging** — Builds a `.deb` package in addition to AppImage for `dpkg -i` installation on Debian / Ubuntu / Deepin and other dpkg-based systems; Linux packaging also unpacks the `libreoffice-kit-linux-*-glibc` native Office engine and ships Linux icon resources plus the `set-net-wm-icon` window/taskbar icon helper
 
           ### Screenshots
 
