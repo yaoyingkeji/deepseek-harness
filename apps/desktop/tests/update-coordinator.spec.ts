@@ -49,7 +49,10 @@ afterEach(() => { for (const item of coordinators.splice(0)) item.dispose() })
 
 function fixture(channel: 'nightly' | 'stable' | 'develop' | 'branch' = 'nightly', version = '1.1.0-alpha.1', discard?: (updater: AppUpdater) => Promise<void>, linuxUpdateFallback = false) {
   const events = new EventEmitter()
-  const checkForUpdates = vi.fn(async () => ({
+  const checkForUpdates = vi.fn(async (): Promise<{
+    isUpdateAvailable: boolean
+    updateInfo: { version: string; releaseNotes?: string }
+  }> => ({
     isUpdateAvailable: true,
     updateInfo: { version: '1.1.0-rc.2' },
   }))
