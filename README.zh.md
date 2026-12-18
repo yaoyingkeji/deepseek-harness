@@ -10,7 +10,7 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 ## 仓库说明
 
-> 本仓库是 DeepSeek Harness 的 Deepin v25 桌面端优化修改版，已合并上游 `v0.3.0-rc.3` 的功能与历史；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
+> 本仓库是 DeepSeek Harness 的 Deepin v25 桌面端优化修改版，已合并上游 `v0.3.0-rc.4` 的功能与历史；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
 
 | 分支 | 用途 | 构建产物 |
 |------|------|----------|
@@ -30,13 +30,14 @@ DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的�
 
 ### `linux-custom-titlebar` — Linux桌面版
 
-基于上游 `v0.3.0-rc.3` 跟随上游 Linux 桌面能力，并在打包与运行时增加本分支的增强项。
+基于上游 `v0.3.0-rc.4` 跟随上游 Linux 桌面能力，并在打包与运行时增加本分支的增强项。
 
-**上游基线（`v0.3.0-rc.3` 已包含，随上游演进）：**
+**上游基线（`v0.3.0-rc.4` 已包含，随上游演进）：**
 
 - **Linux 无边框窗口与自定义标题栏**：页面标题栏内嵌「应用 / 编辑」菜单及最小化、最大化/还原、关闭按钮；Linux 下通过 `Menu.setApplicationMenu(null)` 移除 Electron 原生应用菜单，避免与页面标题栏重复
 - **基础系统托盘**：`linuxTrayEnabled` 控制托盘是否存在，托盘菜单提供打开与退出
 - **AppImage 桌面入口与 `dsh` 命令安装**，以及设置存储迁移
+- **官方 Linux x64 打包与发布工作流及发布环境**：支持 test / production 环境与 stable / develop / nightly 渠道的发布、放量、回滚和官网安装包
 - **原生 Office 引擎**：官方 [`@deepseek-ai/libreoffice-kit@0.2.5`](https://www.npmjs.com/package/@deepseek-ai/libreoffice-kit/v/0.2.5?activeTab=readme) 支持 DOCX / XLSX / PPTX 等文档的高保真转换，无需额外安装 LibreOffice；缺失原生引擎时直接报错，不回退 WASM
 
 **本分支增量：**
