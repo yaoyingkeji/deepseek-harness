@@ -148,7 +148,7 @@ jobs:
 
           ### 分支说明
 
-          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.3.0-rc.3`的功能与历史，并跟随上游 Linux 桌面能力；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
+          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.3.0-rc.3` 的功能与历史，并跟随上游 Linux 桌面能力；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
 
           > Linux 打包层显式关闭仅支持 macOS/Windows 的上游强制更新策略，不修改上游运行时策略。
 
@@ -365,7 +365,7 @@ jobs:
 
           ### 分支说明
 
-          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.3.0-rc.3`的功能与历史，并跟随上游 Linux 桌面能力；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
+          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.3.0-rc.3` 的功能与历史，并跟随上游 Linux 桌面能力；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
 
           > Linux 打包层显式关闭仅支持 macOS/Windows 的上游强制更新策略，不修改上游运行时策略。
 

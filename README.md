@@ -10,7 +10,7 @@ Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://de
 
 ## 仓库说明 / Repository Overview
 
-> 本仓库是 DeepSeek Harness 的 Deepin v25 桌面端优化修改版，已合并上游 `v0.3.0-rc.3`的功能与历史；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
+> 本仓库是 DeepSeek Harness 的 Deepin v25 桌面端优化修改版，已合并上游 `v0.3.0-rc.3` 的功能与历史；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
 
 | 分支 | 用途 | 构建产物 |
 |------|------|----------|
@@ -30,7 +30,7 @@ Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://de
 
 ### `linux-custom-titlebar` — Linux桌面版
 
-基于上游 `v0.3.0-rc.3`跟随上游 Linux 桌面能力，并在打包与运行时增加本分支的增强项。
+基于上游 `v0.3.0-rc.3` 跟随上游 Linux 桌面能力，并在打包与运行时增加本分支的增强项。
 
 **上游基线（`v0.3.0-rc.3` 已包含，随上游演进）：**
 
