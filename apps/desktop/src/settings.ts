@@ -5,7 +5,7 @@
 import { mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { DESKTOP_SETTINGS_VERSION, DesktopSettingsFile } from './settings-file.ts'
+import { DESKTOP_SETTINGS_VERSION, DesktopSettingsFile, type DesktopUpdatePreferences } from './settings-file.ts'
 
 /** Resolved shell preferences; absent or invalid fields use the defaults without rewriting existing files. */
 export interface DesktopSettings {
@@ -140,12 +140,25 @@ function resolveBranchPreferences(document: Record<string, unknown>, path: strin
 /**
  * Initialize the shared document explicitly at startup, then resolve shell preferences independently.
  * @param userData - Electron userData, independent of DSH_HOME.
+ * @param defaultChannel - Package default for installations without a saved channel.
  * @returns Resolved shell settings. Invalid fields use their defaults; the file is never repaired from here.
  */
-export async function readDesktopSettings(userData: string): Promise<DesktopSettings> {
+export async function readDesktopSettings(
+  userData: string,
+  defaultChannel: DesktopUpdatePreferences['channel'] = 'stable',
+): Promise<DesktopSettings> {
   const file = new DesktopSettingsFile(userData)
   const defaults = defaultSettings()
-  const result = await file.initialize()
+  const initialized = await file.initialize(defaultChannel)
+  const writeError = initialized.kind === 'error' && initialized.error.problem.kind === 'write' ? initialized.error : undefined
+  const result = writeError ? await file.read() : initialized
+  if (writeError) {
+    try {
+      console.warn(`desktop settings: initialization failed for ${file.path}, will recheck on next startup`, writeError)
+    } catch (_error) {
+      // Logging must not block updates.
+    }
+  }
   if (result.kind !== 'ready') {
     try {
       console.warn(`desktop settings: ${file.path}: using defaults because settings could not be loaded`,
