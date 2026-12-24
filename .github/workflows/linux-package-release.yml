@@ -148,13 +148,13 @@ jobs:
 
           ### 分支说明
 
-          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.3.0-rc.5` 的功能与历史，并跟随上游 Linux 桌面能力；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
+          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.4.0-alpha.1` 的功能与历史，并跟随上游 Linux 桌面能力；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
 
           > Linux 打包层显式关闭仅支持 macOS/Windows 的上游强制更新策略，不修改上游运行时策略。
 
           > 仓库地址：[yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness)（分支 `linux-custom-titlebar`）
 
-          #### 上游基线（`v0.3.0-rc.5` 已包含，随上游演进）
+          #### 上游基线（`v0.4.0-alpha.1` 已包含，随上游演进）
 
           - **Linux 无边框窗口与自定义标题栏** — 页面标题栏内嵌「应用 / 编辑」菜单及最小化、最大化/还原、关闭按钮；Linux 下通过 `Menu.setApplicationMenu(null)` 移除 Electron 原生应用菜单，避免与页面标题栏重复
           - **基础系统托盘** — `linuxTrayEnabled` 控制托盘是否存在，托盘菜单提供打开与退出
@@ -244,13 +244,13 @@ jobs:
 
           ### Branch Description
 
-          An **optimized fork** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) for the **Deepin v25 desktop**, including upstream `v0.3.0-rc.5` features and history and following upstream Linux desktop capabilities; adapted for Deepin v25 while other Linux distributions require self-testing.
+          An **optimized fork** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) for the **Deepin v25 desktop**, including upstream `v0.4.0-alpha.1` features and history and following upstream Linux desktop capabilities; adapted for Deepin v25 while other Linux distributions require self-testing.
 
           > Linux packaging explicitly opts out of the upstream mandatory update policy, which supports only macOS/Windows; upstream runtime policy is unchanged.
 
           > Repository: [yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness) (branch `linux-custom-titlebar`)
 
-          #### Upstream Baseline (`v0.3.0-rc.5` includes these and evolves upstream)
+          #### Upstream Baseline (`v0.4.0-alpha.1` includes these and evolves upstream)
 
           - **Frameless Linux window & custom title bar** — The page title bar embeds the Application / Edit menus plus minimize, maximize/restore, and close controls; on Linux, Electron's native application menu is removed with `Menu.setApplicationMenu(null)` to avoid duplication with the page title bar
           - **Basic system tray** — `linuxTrayEnabled` controls whether the tray exists; the tray menu provides Open and Quit
@@ -367,13 +367,13 @@ jobs:
 
           ### 分支说明
 
-          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.3.0-rc.5` 的功能与历史，并跟随上游 Linux 桌面能力；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
+          基于 [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) 的 **Deepin v25 桌面端优化修改版**，已合并上游 `v0.4.0-alpha.1` 的功能与历史，并跟随上游 Linux 桌面能力；已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。
 
           > Linux 打包层显式关闭仅支持 macOS/Windows 的上游强制更新策略，不修改上游运行时策略。
 
           > 仓库地址：[yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness)（分支 `linux-custom-titlebar`）
 
-          #### 上游基线（`v0.3.0-rc.5` 已包含，随上游演进）
+          #### 上游基线（`v0.4.0-alpha.1` 已包含，随上游演进）
 
           - **Linux 无边框窗口与自定义标题栏** — 页面标题栏内嵌「应用 / 编辑」菜单及最小化、最大化/还原、关闭按钮；Linux 下通过 `Menu.setApplicationMenu(null)` 移除 Electron 原生应用菜单，避免与页面标题栏重复
           - **基础系统托盘** — `linuxTrayEnabled` 控制托盘是否存在，托盘菜单提供打开与退出
@@ -445,13 +445,13 @@ jobs:
 
           ### Branch Description
 
-          An **optimized fork** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) for the **Deepin v25 desktop**, including upstream `v0.3.0-rc.5` features and history and following upstream Linux desktop capabilities; adapted for Deepin v25 while other Linux distributions require self-testing.
+          An **optimized fork** of [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) for the **Deepin v25 desktop**, including upstream `v0.4.0-alpha.1` features and history and following upstream Linux desktop capabilities; adapted for Deepin v25 while other Linux distributions require self-testing.
 
           > Linux packaging explicitly opts out of the upstream mandatory update policy, which supports only macOS/Windows; upstream runtime policy is unchanged.
 
           > Repository: [yaoyingkeji/deepseek-harness](https://github.com/yaoyingkeji/deepseek-harness) (branch `linux-custom-titlebar`)
 
-          #### Upstream Baseline (`v0.3.0-rc.5` includes these and evolves upstream)
+          #### Upstream Baseline (`v0.4.0-alpha.1` includes these and evolves upstream)
 
           - **Frameless Linux window & custom title bar** — The page title bar embeds the Application / Edit menus plus minimize, maximize/restore, and close controls; on Linux, Electron's native application menu is removed with `Menu.setApplicationMenu(null)` to avoid duplication with the page title bar
           - **Basic system tray** — `linuxTrayEnabled` controls whether the tray exists; the tray menu provides Open and Quit

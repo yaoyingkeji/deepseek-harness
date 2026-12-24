@@ -78,12 +78,12 @@ describe.skipIf(MODE === 'record').each([
     await trigger.click()
     await page.getByRole('menuitem', { name: /推理等级/ }).click()
 
-    // Declared levels, nothing else: Off/High/Max — minimal, low, medium, and
-    // xhigh were not declared and must not be offered, and a model that
-    // declares Off has no provider-default entry.
+    // Declared levels, nothing else: Off/High/Max (localized) — minimal, low,
+    // medium, and xhigh were not declared and must not be offered, and a model
+    // that declares Off has no provider-default entry.
     const levels = page.getByRole('menuitemradio')
     await expect.poll(async () => levels.allTextContents(), { timeout: 10_000 })
-      .toEqual(['Off', 'High', 'Max'])
+      .toEqual(['关闭', '高', '满级'])
     const snapshot = await captureStableAria(page, '[role="menu"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
 
@@ -109,13 +109,13 @@ describe.skipIf(MODE === 'record').each([
       { timeout: 10_000 },
     ).toContain('reasoningEffort: high')
     await expect.poll(() => trigger.getAttribute('aria-label'), { timeout: 10_000 })
-      .toBe('选择模型，当前 Acme Think，推理等级 High')
+      .toBe('选择模型，当前 Acme Think，推理等级 高')
 
     // Reopening the drilled pane parks the keyboard on the level in use, and
     // Shift+Tab walks back out like Escape: to the drilled cell, then closed.
     await trigger.click()
     await page.getByRole('menuitem', { name: /推理等级/ }).click()
-    const high = page.getByRole('menuitemradio', { name: 'High' })
+    const high = page.getByRole('menuitemradio', { name: '高' })
     await expect.poll(
       () => high.evaluate(element => element === document.activeElement),
       { timeout: 10_000 },
@@ -206,7 +206,7 @@ describe.skipIf(MODE === 'record').each([
 
     await trigger.click()
     await page.getByRole('menuitem', { name: /推理等级/ }).click()
-    await page.getByRole('menuitemradio', { name: 'Max', exact: true }).click()
+    await page.getByRole('menuitemradio', { name: '满级', exact: true }).click()
     await menu.waitFor({ state: 'detached' })
     expect(selections).toBe(2)
     await expect.poll(() => scaffold.ctx.agentDefaultModel.currentSelection().reasoningEffort, { timeout: 10_000 })

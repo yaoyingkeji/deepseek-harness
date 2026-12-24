@@ -1,4 +1,4 @@
 - menu "模型与推理等级":
-  - menuitemradio "Off" [checked]
-  - menuitemradio "High"
-  - menuitemradio "Max"
+  - menuitemradio "关闭" [checked]
+  - menuitemradio "高"
+  - menuitemradio "满级"

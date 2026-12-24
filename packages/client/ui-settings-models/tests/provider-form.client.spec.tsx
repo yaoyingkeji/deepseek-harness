@@ -2157,7 +2157,7 @@ describe('hand-declared providers', () => {
     const level = screen.getByRole<HTMLSelectElement>('combobox', { name: `${en.modelReasoningLevel} 1` })
     expect(level.value).toBe('low')
     expect([...level.options].map(option => option.value)).toEqual(['minimal', 'low', 'xhigh'])
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: `low ${en.modelReasoningValue}` }).disabled).toBe(true)
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: `${en.modelReasoningLevelLow} ${en.modelReasoningValue}` }).disabled).toBe(true)
   })
 
   it('refuses an unusable key on the field and blocks creation', () => {

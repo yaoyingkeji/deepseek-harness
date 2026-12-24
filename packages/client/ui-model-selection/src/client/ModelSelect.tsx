@@ -23,7 +23,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-responsive/client'
 import type { ModelLabelOwner, ModelMenuControls, ModelMenuPaneRef, ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
-import { orderModelProviders } from './provider-order.ts'
+import { pickerGroups } from './provider-order.ts'
 
 /** Which pane the dropdown shows: the root menu, one drilled-in list, or a plugin-owned detail pane. */
 type Pane =
@@ -92,25 +92,10 @@ export function ModelSelect(
   }
 
   const accountProviderName = t('provider.account')
-  const groups = useMemo(() => orderModelProviders(state.groups).map(group => ({
-    ...group,
-    provider: {
-      id: group.id,
-      name: group.id === 'deepseek-account' ? accountProviderName : group.name,
-    },
+  const groups = useMemo(() => pickerGroups(state.groups, accountProviderName).map(group => ({
+    ...group, provider: { id: group.id, name: group.name },
   })), [state.groups, accountProviderName])
-  const choices = useMemo(() => groups.flatMap(group =>
-    group.models.map(model => ({
-      group,
-      model,
-      selection: {
-        provider: group.id,
-        model: model.id,
-        ...model.reasoning?.defaultEffort === undefined
-          ? {}
-          : { reasoningEffort: model.reasoning.defaultEffort },
-      } satisfies ModelSelection,
-    }))), [groups])
+  const choices = useMemo(() => groups.flatMap(group => group.models.map(model => ({ group, model }))), [groups])
   const showSearch = choices.length > 4
   const groupIndexes = useMemo(() => groups.map(group => ({
     group, index: new TextSearchIndex(group.models, model => ({ fuzzy: [model.name, model.id], substring: [model.description] })),
@@ -126,24 +111,24 @@ export function ModelSelect(
   const activeModelIndex = Math.min(highlightedIndex ?? Math.max(0, currentVisibleIndex), visibleModels.length - 1)
   const selectedIndex = state.current === null
     ? -1
-    : choices.findIndex(c => c.selection.provider === state.current?.provider && c.selection.model === state.current.model)
+    : choices.findIndex(c => c.group.id === state.current?.provider && c.model.id === state.current.model)
   const currentChoice = choices[selectedIndex]
   const reasoning = currentChoice?.model.reasoning
   const effectiveEffort = state.current?.reasoningEffort ?? reasoning?.defaultEffort
-  /** Resolve a reasoning effort id to a localized display label. */
-  const effortLevelLabel = (effortId: string): string => {
+  /** Resolve a reasoning effort id to a localized display label, falling back to the model's name. */
+  const effortLevelLabel = useCallback((effortId: string, fallback: string): string => {
     const key = `effort.level.${effortId}`
     const translated = t(key as Parameters<typeof t>[0])
-    return translated !== key ? translated : effortId
-  }
+    return translated !== key ? translated : fallback
+  }, [t])
   const effortLabel = currentChoice === undefined
     ? undefined
     : reasoning === undefined
       ? state.retainedEffort
       : effectiveEffort === undefined
         ? t('effort.providerDefault')
-        : effortLevelLabel(effectiveEffort)
-  const hidesOff = currentChoice !== undefined && OFF_HIDDEN_PROVIDERS.has(currentChoice.selection.provider)
+        : effortLevelLabel(effectiveEffort, reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort)
+  const hidesOff = currentChoice !== undefined && OFF_HIDDEN_PROVIDERS.has(currentChoice.group.id)
   const effortChoices = useMemo<readonly EffortChoice[]>(() => {
     if (reasoning === undefined) return []
     const offered = hidesOff
@@ -156,10 +141,10 @@ export function ModelSelect(
       ...offered.map((effort: ModelReasoningEffort) => ({
         key: `effort:${effort.id}`,
         effort: effort.id,
-        label: effortLevelLabel(effort.id),
+        label: effortLevelLabel(effort.id, effort.name),
       })),
     ]
-  }, [reasoning, hidesOff, t])
+  }, [reasoning, hidesOff, t, effortLevelLabel])
   const { pending } = state
   const busy = pending !== null
 

@@ -34,11 +34,22 @@ function renderGroup(initial: DeepSeekModelDraft, options: { disabled?: boolean;
   return { writes, efforts: () => writes.at(-1)?.['reasoningEfforts'] }
 }
 
+const levelLabels: Record<string, string> = {
+  off: en.modelReasoningLevelOff,
+  low: en.modelReasoningLevelLow,
+  medium: en.modelReasoningLevelMedium,
+  high: en.modelReasoningLevelHigh,
+  minimal: en.modelReasoningLevelMinimal,
+  xhigh: en.modelReasoningLevelXhigh,
+  max: en.modelReasoningLevelMax,
+}
+const levelLabel = (level: string): string => levelLabels[level] ?? level
+
 const toggle = () => screen.getByRole('switch', { name: `${en.modelReasoning} 1` })
 const levels = () => screen.queryAllByRole<HTMLSelectElement>('combobox').map(select => select.value)
 const select = (row: number) => screen.getByRole<HTMLSelectElement>('combobox', { name: `${en.modelReasoningLevel} ${String(row)}` })
-const value = (level: string) => screen.getByRole<HTMLInputElement>('textbox', { name: `${level} ${en.modelReasoningValue}` })
-const remove = (level: string) => screen.getByRole<HTMLButtonElement>('button', { name: `${en.modelReasoningRemove} ${level}` })
+const value = (level: string) => screen.getByRole<HTMLInputElement>('textbox', { name: `${levelLabel(level)} ${en.modelReasoningValue}` })
+const remove = (level: string) => screen.getByRole<HTMLButtonElement>('button', { name: `${en.modelReasoningRemove} ${levelLabel(level)}` })
 const add = () => screen.getByRole<HTMLButtonElement>('button', { name: en.modelReasoningAdd })
 const entriesOf = (efforts: unknown) => Object.entries(efforts as object)
 
@@ -337,8 +348,8 @@ describe('reasoning levels in the model list', () => {
     fireEvent.click(screen.getByRole('button', { name: `${en.modelAdvanced} 2` }))
     const first = within(screen.getByRole('group', { name: `${en.modelReasoning} 1` }))
     fireEvent.click(first.getByRole('switch'))
-    fireEvent.click(first.getByRole('button', { name: `${en.modelReasoningRemove} medium` }))
-    fireEvent.change(first.getByRole('textbox', { name: `high ${en.modelReasoningValue}` }), { target: { value: 'deep' } })
+    fireEvent.click(first.getByRole('button', { name: `${en.modelReasoningRemove} ${levelLabel('medium')}` }))
+    fireEvent.change(first.getByRole('textbox', { name: `${levelLabel('high')} ${en.modelReasoningValue}` }), { target: { value: 'deep' } })
     fireEvent.click(first.getByRole('switch'))
     fireEvent.click(screen.getByRole('button', { name: `${en.removeModel} 1` }))
     expect(writes.at(-1)).toEqual([{ id: 'b' }])

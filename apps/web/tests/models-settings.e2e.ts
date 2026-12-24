@@ -340,11 +340,11 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     // The switch seeds low, medium, and high rows; this route serves no medium.
     const reasoning = custom.getByRole('group', { name: '推理等级 1' })
     await reasoning.getByRole('switch', { name: '推理等级 1' }).click()
-    await reasoning.getByRole('button', { name: '删除档位 medium', exact: true }).click()
+    await reasoning.getByRole('button', { name: '删除档位 中', exact: true }).click()
     // Off carries the value this gateway takes to turn reasoning off.
     await reasoning.getByRole('button', { name: '添加档位', exact: true }).click()
     await reasoning.getByRole('combobox', { name: '档位 3' }).selectOption('off')
-    await reasoning.getByLabel('off API 参数值').fill('none')
+    await reasoning.getByLabel('关闭 API 参数值').fill('none')
     await custom.getByRole('button', { name: '创建提供商', exact: true }).click()
 
     const row = dialog.getByText('Acme Gateway', { exact: true }).first()
@@ -389,8 +389,8 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     const reasoning = dialog.getByRole('group', { name: '推理等级 1' })
     expect(await reasoning.getByRole('combobox').evaluateAll(selects => selects.map(select => (select as HTMLSelectElement).value)))
       .toEqual(['low', 'high', 'off'])
-    expect(await reasoning.getByLabel('high API 参数值').inputValue()).toBe('high')
-    expect(await reasoning.getByLabel('off API 参数值').inputValue()).toBe('none')
+    expect(await reasoning.getByLabel('高 API 参数值').inputValue()).toBe('high')
+    expect(await reasoning.getByLabel('关闭 API 参数值').inputValue()).toBe('none')
     await assertModelInputLayout(page, dialog)
     const snapshot = await captureStableAria(page, '[role="dialog"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(DECLARED_EDIT_EXPECTED, snapshot, MODE)
@@ -399,7 +399,7 @@ describe('web e2e: Models settings page configures a dormant provider', () => {
     await name.fill('Acme 网关')
     await dialog.getByRole('group', { name: '输入类型 1' }).getByRole('checkbox', { name: '图片' }).uncheck()
     // A gateway with its own spelling for the top level.
-    await reasoning.getByLabel('high API 参数值').fill('deep')
+    await reasoning.getByLabel('高 API 参数值').fill('deep')
     await dialog.getByRole('button', { name: '保存', exact: true }).click()
     await expect.poll(async () => dialog.getByLabel('API 协议').count(), { timeout: 10_000 }).toBe(0)
     // The adapter re-resolved the route under the new protocol and re-registered
