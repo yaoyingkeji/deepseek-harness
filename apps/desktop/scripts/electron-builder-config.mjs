@@ -51,7 +51,7 @@ export const DESKTOP_LINUX_RELEASE_NOTES_ENV = 'DSH_DESKTOP_LINUX_RELEASE_NOTES'
 /** Default release notes embedded in the Linux update feed metadata. */
 export const LINUX_UPDATE_RELEASE_NOTES = `linux-custom-titlebar 分支更新
 
-上游基线（已合并 v0.4.0-alpha.1，随上游演进）：Linux 无边框窗口与自定义标题栏（页面标题栏内嵌「应用/编辑」菜单及最小化、最大化/还原、关闭按钮；Linux 使用 Menu.setApplicationMenu(null) 移除 Electron 原生应用菜单）、基础系统托盘（linuxTrayEnabled）、AppImage 桌面入口与 dsh 命令安装、设置存储迁移、官方 Linux x64 打包与发布工作流及发布环境（test/production、stable/develop/nightly 发布、放量、回滚与官网安装包）、官方 @deepseek-ai/libreoffice-kit@0.2.5 原生 Office 引擎（缺失原生引擎直接报错，不回退 WASM）。
+上游基线（已合并 v0.4.0-alpha.2，随上游演进）：Linux 无边框窗口与自定义标题栏（页面标题栏内嵌「应用/编辑」菜单及最小化、最大化/还原、关闭按钮；Linux 使用 Menu.setApplicationMenu(null) 移除 Electron 原生应用菜单）、基础系统托盘（linuxTrayEnabled）、AppImage 桌面入口与 dsh 命令安装、设置存储迁移、官方 Linux x64 打包与发布工作流及发布环境（test/production、stable/develop/nightly 发布、放量、回滚与官网安装包）、官方 @deepseek-ai/libreoffice-kit@0.2.5 原生 Office 引擎（缺失原生引擎直接报错，不回退 WASM）。
 已适配 Deepin v25 桌面环境，其他 Linux 系统需自行测试。本分支打包默认关闭上游强制更新策略（DSH_DESKTOP_MANDATORY_UPDATE_POLICY=0），不修改上游运行时策略。
 
 本分支增量：
