@@ -54,6 +54,7 @@ export class DesktopChannelSource {
 
   /**
    * Confirm nightly eligibility independently of ordinary channel selection.
+   * @param select - Whether to switch the active channel to nightly after unlocking.
    * @returns After the confirmed unlock is saved and applied by the shell.
    */
   async unlockNightly(select = true): Promise<void> {

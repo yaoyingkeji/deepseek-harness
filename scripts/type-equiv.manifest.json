@@ -1621,12 +1621,12 @@
     {
       "doc": "docs/subsystems/subagent.md",
       "symbol": "SubagentResult",
-      "source": "packages/subagent/subagent/src/types.ts"
+      "source": "packages/subagent/subagent/src/run-types.ts"
     },
     {
       "doc": "docs/subsystems/subagent.md",
       "symbol": "SubagentStopReasonMap",
-      "source": "packages/subagent/subagent/src/types.ts"
+      "source": "packages/subagent/subagent/src/run-types.ts"
     },
     {
       "doc": "docs/subsystems/subagent.md",

@@ -9,7 +9,7 @@
 import type {} from '@deepseek-ai/dsh-api-session-controller/remote-events'
 // Pulls the `connection/remote-requested` Cordis declaration into this face,
 // so the forwarded-event allowlist can carry it.
-import type {} from '@deepseek-ai/dsh-client-connection/src/remote-connection-request.ts'
+import type {} from '@deepseek-ai/dsh-client-connection/remote-events'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-auxiliary-model/types'
 import type {} from '@deepseek-ai/dsh-deepseek-account/types'
@@ -17,8 +17,8 @@ import type {} from '@deepseek-ai/dsh-permission-presets/types'
 import type {} from '@deepseek-ai/dsh-plugin-manager/types'
 import type {} from '@deepseek-ai/dsh-plugin-market/types'
 import type {} from '@deepseek-ai/dsh-schedule/client'
-import type {} from '@deepseek-ai/dsh-goal'
-import type {} from '@deepseek-ai/dsh-subagent'
+import type {} from '@deepseek-ai/dsh-goal/client'
+import type {} from '@deepseek-ai/dsh-subagent/client'
 import type { TypertForwardableEventEntry } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-web/types'
 

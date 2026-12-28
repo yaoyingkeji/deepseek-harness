@@ -1,11 +1,12 @@
 /**
  * Pure types of the goal domain: the ONE home of the `goal` projection-key
  * declaration plus the durable payload vocabulary it carries, free of this
- * package's host-side imports (cordis events, dsh-agent, dsh-llm, the
- * service). Two namespace projections serve it — `./types` for host
- * consumers, `./client` (the browser half-entry's re-export) for client
- * aggregates — with zero content duplication. Host-coupled domain
- * vocabulary (message sources, events, fold shapes) lives in ./domain.ts.
+ * package's host-side imports (dsh-agent, dsh-llm, the service). Two namespace
+ * projections serve it — `./types` for host consumers, `./client` (the browser
+ * half-entry's re-export) for client aggregates — with zero content
+ * duplication. The unscoped client-observed events live here; Host-coupled
+ * domain vocabulary (message sources, scoped events, fold shapes) lives in
+ * ./domain.ts.
  *
  * @module @deepseek-ai/dsh-goal/types
  */
@@ -145,5 +146,11 @@ declare module '@deepseek-ai/cordis' {
      * @param payload - session id and the exact current goal activation, or no goal after a clear.
      */
     'goal/activation-changed'(payload: GoalActivationChanged): void
+    /**
+     * Unscoped notification emitted when a goal is completed or blocked.
+     * @mode emit
+     * @param payload - session id, terminal operation, and optional objective.
+     */
+    'goal/completed-or-blocked'(payload: { sessionId: string; operation: 'complete' | 'block'; objective?: string }): void
   }
 }

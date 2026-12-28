@@ -1,9 +1,8 @@
 /** Web subagent catalog, navigation, activity reporting, and addressed-session composer owner. */
 import { createElement, type ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
+// Type-only: pulls SubagentAddress and the `subagent/finished` Cordis event declaration so ctx.remote.$on sees it.
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
-// Type-only: pulls the `subagent/finished` Cordis event declaration so ctx.remote.$on sees it.
-import type {} from '@deepseek-ai/dsh-subagent'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { IconAgentsOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
